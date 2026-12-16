@@ -21,7 +21,9 @@ CONFIG = Path(__file__).with_name("conf") / "baseline.yaml"
 
 
 def write_json(path, data):
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
+    )
 
 
 def read_json(path):
@@ -31,14 +33,22 @@ def read_json(path):
 def fingerprint(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(2 ** 20), b""):
+        for block in iter(lambda: stream.read(2**20), b""):
             digest.update(block)
     return digest.hexdigest()
 
 
 def package_versions():
     versions = {"python": platform.python_version(), "platform": platform.platform()}
-    for package in ("catboost", "hydra-core", "joblib", "numpy", "pandas", "PyYAML", "scikit-learn"):
+    for package in (
+        "catboost",
+        "hydra-core",
+        "joblib",
+        "numpy",
+        "pandas",
+        "PyYAML",
+        "scikit-learn",
+    ):
         try:
             versions[package] = version(package)
         except PackageNotFoundError:
@@ -63,8 +73,12 @@ def prepare_candidates(config, output, splits, timings):
     candidate_dir = Path(config["candidate_dir"]) if config["candidate_dir"] else None
     if candidate_dir:
         cached = read_json(candidate_dir / "candidate_manifest.json")
-        if cached["generator"] != mode or any(cached["data_sha256"].get(name) != hashes[name] for name in splits):
-            raise ValueError(f"Generator or source CSV differs from candidate cache in {candidate_dir}")
+        if cached["generator"] != mode or any(
+            cached["data_sha256"].get(name) != hashes[name] for name in splits
+        ):
+            raise ValueError(
+                f"Generator or source CSV differs from candidate cache in {candidate_dir}"
+            )
     manifest = {"generator": mode, "data_sha256": hashes, "candidate_sha256": {}, "rows": {}}
     dialogues, groups = {}, {}
     for name, path in paths.items():
@@ -89,23 +103,33 @@ def prepare_candidates(config, output, splits, timings):
 
 
 def thresholds(decision):
-    low, high, steps = decision["min_threshold"], decision["max_threshold"], decision["threshold_steps"]
+    low, high, steps = (
+        decision["min_threshold"],
+        decision["max_threshold"],
+        decision["threshold_steps"],
+    )
     if not 0.0 <= low <= high <= 1.0 or steps < 2:
         raise ValueError("Threshold grid requires at least 2 points between 0 and 1")
     return [low + (high - low) * i / (steps - 1) for i in range(steps)]
 
 
 def evaluate(dialogues, groups, ranked, decision):
-    grid = [(threshold, exact_macro_f1(dialogues, predict(ranked, threshold))["macro_f1"])
-            for threshold in thresholds(decision)]
+    grid = [
+        (threshold, exact_macro_f1(dialogues, predict(ranked, threshold))["macro_f1"])
+        for threshold in thresholds(decision)
+    ]
     threshold, _ = max(grid, key=lambda point: (point[1], point[0]))
     predictions = predict(ranked, threshold)
-    return predictions, grid, {
-        "threshold": threshold,
-        "validation": exact_macro_f1(dialogues, predictions),
-        "ranking": ranking_metrics(dialogues, ranked),
-        "oracle": oracle_metrics(dialogues, groups),
-    }
+    return (
+        predictions,
+        grid,
+        {
+            "threshold": threshold,
+            "validation": exact_macro_f1(dialogues, predictions),
+            "ranking": ranking_metrics(dialogues, ranked),
+            "oracle": oracle_metrics(dialogues, groups),
+        },
+    )
 
 
 def evaluate_with_price_classifier(config, output, dialogues, groups, ranked, classifier):
@@ -113,22 +137,47 @@ def evaluate_with_price_classifier(config, output, dialogues, groups, ranked, cl
 
     probabilities = price_probabilities(classifier, dialogues, groups)
     predictions, grid, joint_grid, rows, comparison = evaluate_classifier(
-        dialogues, ranked, probabilities, config["price_classifier"], thresholds(config["decision"]), config["seed"],
+        dialogues,
+        ranked,
+        probabilities,
+        config["price_classifier"],
+        thresholds(config["decision"]),
+        config["seed"],
     )
-    write_csv(output / "price_classifier_grid.csv", ("price_threshold", "rank_threshold", "calibration_macro_f1"), joint_grid)
-    write_csv(output / "price_classifier_predictions.csv", (
-        "row_id", "chat_id", "vertical", "partition", "target", "price_probability", "classifier_prediction",
-        "rank_score", "baseline_prediction", "gated_prediction",
-    ), rows)
+    write_csv(
+        output / "price_classifier_grid.csv",
+        ("price_threshold", "rank_threshold", "calibration_macro_f1"),
+        joint_grid,
+    )
+    write_csv(
+        output / "price_classifier_predictions.csv",
+        (
+            "row_id",
+            "chat_id",
+            "vertical",
+            "partition",
+            "target",
+            "price_probability",
+            "classifier_prediction",
+            "rank_score",
+            "baseline_prediction",
+            "gated_prediction",
+        ),
+        rows,
+    )
     selected = comparison["with_price_classifier"]
-    return predictions, grid, {
-        "threshold": selected["rank_threshold"],
-        "price_threshold": selected["price_threshold"],
-        "validation": exact_macro_f1(dialogues, predictions),
-        "ranking": ranking_metrics(dialogues, ranked),
-        "oracle": oracle_metrics(dialogues, groups),
-        "price_classifier": comparison,
-    }
+    return (
+        predictions,
+        grid,
+        {
+            "threshold": selected["rank_threshold"],
+            "price_threshold": selected["price_threshold"],
+            "validation": exact_macro_f1(dialogues, predictions),
+            "ranking": ranking_metrics(dialogues, ranked),
+            "oracle": oracle_metrics(dialogues, groups),
+            "price_classifier": comparison,
+        },
+    )
 
 
 def validation_rows(dialogues, groups, ranked, predictions):
@@ -145,24 +194,42 @@ def validation_rows(dialogues, groups, ranked, predictions):
         else:
             error = "rejected_gold"
         yield (
-            dialogue.row_id, dialogue.chat_id, dialogue.vertical, dialogue.target, prediction, int(has_gold),
-            order[0].candidate.text if order else "", order[0].score if order else "", error,
+            dialogue.row_id,
+            dialogue.chat_id,
+            dialogue.vertical,
+            dialogue.target,
+            prediction,
+            int(has_gold),
+            order[0].candidate.text if order else "",
+            order[0].score if order else "",
+            error,
         )
 
 
 def run(config, hydra_dir=None):
     stage = config["stage"]
-    splits_by_stage = {"generate": ("train", "val", "test"), "evaluate": ("train", "val"),
-                       "full": ("train", "val", "test"), "predict": ("test",)}
-    if (stage not in splits_by_stage or config["generator"]["mode"] not in {"numeric", "extended"}
-            or config["model"]["name"] not in {"rules", "catboost"}):
+    splits_by_stage = {
+        "generate": ("train", "val", "test"),
+        "evaluate": ("train", "val"),
+        "full": ("train", "val", "test"),
+        "predict": ("test",),
+    }
+    if (
+        stage not in splits_by_stage
+        or config["generator"]["mode"] not in {"numeric", "extended"}
+        or config["model"]["name"] not in {"rules", "catboost"}
+    ):
         raise ValueError("Select a supported stage, generator and model from README.md")
     if (stage == "predict") != bool(config["checkpoint_dir"]):
         raise ValueError("Set checkpoint_dir only for stage=predict")
     classifier_config = config["price_classifier"]
-    if classifier_config["enabled"] and (classifier_config["threshold_steps"] < 2
-                                         or not 0 < classifier_config["holdout_fraction"] < 1):
-        raise ValueError("Use at least two classifier thresholds and a holdout fraction between 0 and 1")
+    if classifier_config["enabled"] and (
+        classifier_config["threshold_steps"] < 2
+        or not 0 < classifier_config["holdout_fraction"] < 1
+    ):
+        raise ValueError(
+            "Use at least two classifier thresholds and a holdout fraction between 0 and 1"
+        )
 
     started = perf_counter()
     output = setup_output(config, hydra_dir)
@@ -172,33 +239,57 @@ def run(config, hydra_dir=None):
     dialogues, groups = prepare_candidates(config, output, splits_by_stage[stage], timings)
     result = {
         "versions": package_versions(),
-        "source_sha256": {file.name: fingerprint(file) for file in sorted(Path(__file__).parent.glob("*.py"))},
+        "source_sha256": {
+            file.name: fingerprint(file) for file in sorted(Path(__file__).parent.glob("*.py"))
+        },
         "split_rows": {split: len(rows) for split, rows in dialogues.items()},
-        "coverage": {split: coverage(dialogues[split], groups[split])
-                     for split in ("train", "val") if split in dialogues},
+        "coverage": {
+            split: coverage(dialogues[split], groups[split])
+            for split in ("train", "val")
+            if split in dialogues
+        },
     }
 
     if stage != "generate":
         scorer, threshold = fit_or_load(config, output, dialogues, groups, timings)
         classifier, price_threshold = None, None
         if classifier_config["enabled"]:
-            classifier, price_threshold = fit_or_load_price_classifier(config, output, dialogues, groups, timings)
+            classifier, price_threshold = fit_or_load_price_classifier(
+                config, output, dialogues, groups, timings
+            )
         if stage in {"evaluate", "full"}:
             phase = perf_counter()
             ranked = rank(groups["val"], scorer(dialogues["val"], groups["val"]))
             if classifier is not None:
                 predictions, grid, metrics = evaluate_with_price_classifier(
-                    config, output, dialogues["val"], groups["val"], ranked, classifier,
+                    config,
+                    output,
+                    dialogues["val"],
+                    groups["val"],
+                    ranked,
+                    classifier,
                 )
                 price_threshold = metrics["price_threshold"]
             else:
-                predictions, grid, metrics = evaluate(dialogues["val"], groups["val"], ranked, config["decision"])
+                predictions, grid, metrics = evaluate(
+                    dialogues["val"], groups["val"], ranked, config["decision"]
+                )
             timings["validation"] = perf_counter() - phase
             threshold = metrics["threshold"]
             result.update(metrics)
             write_csv(output / "threshold_grid.csv", ("threshold", "macro_f1"), grid)
             rows = list(validation_rows(dialogues["val"], groups["val"], ranked, predictions))
-            fields = ("row_id", "chat_id", "vertical", "target", "prediction", "covered", "top_candidate", "top_score", "error")
+            fields = (
+                "row_id",
+                "chat_id",
+                "vertical",
+                "target",
+                "prediction",
+                "covered",
+                "top_candidate",
+                "top_score",
+                "error",
+            )
             write_csv(output / "val_predictions.csv", fields, rows)
             write_csv(output / "val_errors.csv", fields, (row for row in rows if row[-1]))
             result["validation_errors"] = dict(Counter(row[-1] for row in rows if row[-1]))
@@ -223,10 +314,14 @@ def run(config, hydra_dir=None):
     print(f"Run saved to {output}")
     if "price_classifier" in result:
         comparison = result["price_classifier"]
-        print(f"Holdout macro-F1, base: {comparison['baseline']['holdout']['macro_f1']:.6f}, "
-              f"with classifier: {comparison['with_price_classifier']['holdout']['macro_f1']:.6f}")
+        print(
+            f"Holdout macro-F1, base: {comparison['baseline']['holdout']['macro_f1']:.6f}, "
+            f"with classifier: {comparison['with_price_classifier']['holdout']['macro_f1']:.6f}"
+        )
     elif "validation" in result:
-        print(f"Validation macro-F1: {result['validation']['macro_f1']:.6f}, threshold: {result['threshold']:.3f}")
+        print(
+            f"Validation macro-F1: {result['validation']['macro_f1']:.6f}, threshold: {result['threshold']:.3f}"
+        )
 
 
 def fit_or_load(config, output, dialogues, groups, timings):
@@ -238,11 +333,18 @@ def fit_or_load(config, output, dialogues, groups, timings):
         with (checkpoint / "config.yaml").open(encoding="utf-8") as stream:
             previous = yaml.safe_load(stream)
         if previous["model"] != config["model"] or previous["generator"] != config["generator"]:
-            raise ValueError("Predict requires the same generator and model settings as the checkpoint")
+            raise ValueError(
+                "Predict requires the same generator and model settings as the checkpoint"
+            )
         previous_classifier = previous.get("price_classifier", {})
-        if (previous_classifier.get("enabled", False) != config["price_classifier"]["enabled"]
-                or previous_classifier.get("enabled") and previous_classifier != config["price_classifier"]):
-            raise ValueError("Predict requires the same price classifier settings as the checkpoint")
+        if (
+            previous_classifier.get("enabled", False) != config["price_classifier"]["enabled"]
+            or previous_classifier.get("enabled")
+            and previous_classifier != config["price_classifier"]
+        ):
+            raise ValueError(
+                "Predict requires the same price classifier settings as the checkpoint"
+            )
         threshold = read_json(checkpoint / "metrics.json")["threshold"]
         if not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
             raise ValueError(f"Invalid checkpoint threshold in {checkpoint}")
@@ -269,14 +371,18 @@ def fit_or_load_price_classifier(config, output, dialogues, groups, timings):
         return load(checkpoint / "price_classifier.joblib"), threshold
 
     started = perf_counter()
-    model = fit_classifier(dialogues["train"], groups["train"], config["price_classifier"], config["seed"])
+    model = fit_classifier(
+        dialogues["train"], groups["train"], config["price_classifier"], config["seed"]
+    )
     dump(model, output / "price_classifier.joblib")
     timings["train_price_classifier"] = perf_counter() - started
     return model, None
 
 
 def plain_main(args):
-    parser = argparse.ArgumentParser(description="Run a single baseline experiment from the Hydra YAML offline")
+    parser = argparse.ArgumentParser(
+        description="Run a single baseline experiment from the Hydra YAML offline"
+    )
     parser.add_argument("overrides", nargs="*", metavar="KEY=VALUE")
     overrides = parser.parse_args(args).overrides
     config = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
@@ -304,7 +410,10 @@ def main():
 
     @hydra.main(version_base="1.3", config_path="conf", config_name="baseline")
     def hydra_main(config):
-        run(OmegaConf.to_container(config, resolve=True), hydra_dir=HydraConfig.get().runtime.output_dir)
+        run(
+            OmegaConf.to_container(config, resolve=True),
+            hydra_dir=HydraConfig.get().runtime.output_dir,
+        )
 
     hydra_main()
 

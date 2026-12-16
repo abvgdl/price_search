@@ -22,18 +22,26 @@ FORMAT = {
     ),
 }
 ID_LINE = re.compile(r"(?:ID:[ \t]*)?([1-9][0-9]{0,5})", re.IGNORECASE)
-EVIDENCE_LINE = re.compile(r"ОПОРА:[ \t]*([1-9][0-9]{0,5})[ \t]*\|[ \t]*РОЛЬ:[ \t]*([^\n|]+)", re.IGNORECASE)
+EVIDENCE_LINE = re.compile(
+    r"ОПОРА:[ \t]*([1-9][0-9]{0,5})[ \t]*\|[ \t]*РОЛЬ:[ \t]*([^\n|]+)", re.IGNORECASE
+)
 
 
 def format_case(dialogue, candidates):
     def literal(text):
         return json.dumps(text, ensure_ascii=False)
 
-    messages = [f"{index}. {'SELLER' if item.side else 'BUYER'} {literal(item.text)}"
-                for index, item in enumerate(dialogue.messages, 1)]
-    options = [f"{index}. Реплика {item['message_index'] + 1}, фрагмент {literal(item['text'])}"
-               for index, item in enumerate(candidates, 1)]
-    return "\n".join([f"Категория: {dialogue.vertical}", "Диалог:", *messages, "Кандидаты:", *options])
+    messages = [
+        f"{index}. {'SELLER' if item.side else 'BUYER'} {literal(item.text)}"
+        for index, item in enumerate(dialogue.messages, 1)
+    ]
+    options = [
+        f"{index}. Реплика {item['message_index'] + 1}, фрагмент {literal(item['text'])}"
+        for index, item in enumerate(candidates, 1)
+    ]
+    return "\n".join(
+        [f"Категория: {dialogue.vertical}", "Диалог:", *messages, "Кандидаты:", *options]
+    )
 
 
 def build_prompt(dialogue, choices, demos, mode):
@@ -42,7 +50,9 @@ def build_prompt(dialogue, choices, demos, mode):
         answer = f"ID: {demo['answer_id']}"
         if mode == "evidence_then_id":
             answer = f"ОПОРА: {demo['message']} | РОЛЬ: {demo['role']}\n{answer}"
-        messages.extend(({"role": "user", "content": demo["case"]}, {"role": "assistant", "content": answer}))
+        messages.extend(
+            ({"role": "user", "content": demo["case"]}, {"role": "assistant", "content": answer})
+        )
     messages.append({"role": "user", "content": format_case(dialogue, choices)})
     return messages
 

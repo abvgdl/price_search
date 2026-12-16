@@ -1,48 +1,78 @@
 """Build the portable code-only A100 notebook. Private inputs stay in a separate ZIP."""
+
 import base64
 import hashlib
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 
 def bundle():
     buf = io.BytesIO()
-    modules = ['__init__','data','candidates','metrics','ranking','price_classifier','dialogue_presence',
-               'pair_io','pair_qa','pair_eval','encoder_ranker','stage4_store','stage5_model','stage5_eval',
-               'stage5_train','budget','budget_models','budget_eval']
-    with zipfile.ZipFile(buf,'w') as z:
-        def add(name,data):
-            z.writestr(zipfile.ZipInfo(name),data,compress_type=zipfile.ZIP_DEFLATED)
+    modules = [
+        "__init__",
+        "data",
+        "candidates",
+        "metrics",
+        "ranking",
+        "price_classifier",
+        "dialogue_presence",
+        "pair_io",
+        "pair_qa",
+        "pair_eval",
+        "encoder_ranker",
+        "stage4_store",
+        "stage5_model",
+        "stage5_eval",
+        "stage5_train",
+        "budget",
+        "budget_models",
+        "budget_eval",
+    ]
+    with zipfile.ZipFile(buf, "w") as z:
+
+        def add(name, data):
+            z.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+
         for name in modules:
-            path = Path('avito_price')/(name+'.py')
-            add(str(path),path.read_bytes())
-        add('supervisor.py',Path('scripts/budget_runner.py').read_bytes())
-        add('launch.py',"""import transformers.utils.import_utils as u
+            path = Path("avito_price") / (name + ".py")
+            add(str(path), path.read_bytes())
+        add("supervisor.py", Path("scripts/budget_runner.py").read_bytes())
+        add(
+            "launch.py",
+            """import transformers.utils.import_utils as u
 u._torchvision_available = u._torchaudio_available = u._librosa_available = False
 import runpy
 runpy.run_module('avito_price.budget',run_name='__main__')
-""")
+""",
+        )
     return buf.getvalue()
 
 
-cells=[]
-def add(source,markdown=False):
-    cell = dict(cell_type='markdown' if markdown else 'code',metadata={},source=source.strip().splitlines(True))
+cells = []
+
+
+def add(source, markdown=False):
+    cell = dict(
+        cell_type="markdown" if markdown else "code",
+        metadata={},
+        source=source.strip().splitlines(True),
+    )
     if not markdown:
-        compile(source,'cell','exec')
-        cell.update(outputs=[],execution_count=None)
+        compile(source, "cell", "exec")
+        cell.update(outputs=[], execution_count=None)
     cells.append(cell)
 
 
 with zipfile.ZipFile(sys.argv[1]) as z:
-    manifest_hash = hashlib.sha256(z.read('manifest.json')).hexdigest()
+    manifest_hash = hashlib.sha256(z.read("manifest.json")).hexdigest()
 code = bundle()
-revision = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-add("""# Этап 5 · A100 · до 8 часов без Qwen и T-lite
+revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+add(
+    """# Этап 5 · A100 · до 8 часов без Qwen и T-lite
 
 1. Загрузите этот ноутбук и **stage5_8h_inputs.zip** в persistent_volume. Распаковывать архив не нужно.
 2. Выберите отдельное ядро Python 3.10 или 3.11 с CUDA и BF16 на A100 80 ГБ. Оставьте около 45 ГиБ свободного места.
@@ -52,14 +82,17 @@ add("""# Этап 5 · A100 · до 8 часов без Qwen и T-lite
 Обучение заканчивается не позднее семи часов от старта. Последний час отведён на выбор модели, прогнозы и проверку ZIP.
 Время работы суммируется между запусками одного RUN. Статус каждой фазы хранится в status.json. Промежуточный stage5_report.zip обновляется
 после этапов. Полное завершение отмечается файлом complete.json. Файлы приватные.
-""",True)
+""",
+    True,
+)
 add("""import time
 started = time.time()
 RUN = 'stage5_v2'
 VOLUME = None
 FINISH_ONLY = False  # True завершает эксперимент с уже готовыми моделями
 """)
-add("""# Настройка путей и проверка входов
+add(
+    """# Настройка путей и проверка входов
 import base64, fcntl, hashlib, json, os, runpy, shutil, sys, zipfile
 from pathlib import Path
 assert sys.version_info[:2] in ((3,10),(3,11),(3,12))
@@ -106,8 +139,11 @@ for name,value in json.loads(manifest.read_text()).items():
         raise ValueError(f'Повреждён файл {name}. Повторите Run All для распаковки.')
 (root/'unpacked.ok').touch()
 print('Входные файлы проверены. Исходные веса Q0 заменены прогнозами Pair.')
-"""%(base64.b64encode(code).decode(),manifest_hash,revision))
-add("""## Обучение и оценка
+"""
+    % (base64.b64encode(code).decode(), manifest_hash, revision)
+)
+add(
+    """## Обучение и оценка
 
 - Q0 воспроизводит старые прогнозы QA. Q1 и Q2 обучают ruRoBERTa с разными learning rate.
 - O0–O2 получают отложенные фрагменты на train. R0 и V0 проверяют старые модели на новом пуле.
@@ -118,7 +154,9 @@ add("""## Обучение и оценка
 
 Если расчёт остановлен вручную, FINISH_ONLY позволяет зафиксировать готовые результаты.
 После фиксации выбор сохраняется. Для нового обучения после этого потребуется отдельный RUN.
-""",True)
+""",
+    True,
+)
 add("""try:
     supervisor['run'](root,volume,budget_lock,started,FINISH_ONLY)
 finally:
@@ -139,6 +177,17 @@ for name in ['stage5_report.zip','stage5_weights.zip',*result['submissions']]:
     print(path,round(path.stat().st_size/2**20,2),'МиБ')
     if path.is_relative_to(Path.cwd()): display(FileLink(str(path.relative_to(Path.cwd()))))
 """)
-Path('notebooks/stage5_8h.ipynb').write_text(json.dumps(dict(cells=cells,nbformat=4,nbformat_minor=4,
-    metadata=dict(kernelspec=dict(name='python3',language='python',display_name='Python 3'))),
-    ensure_ascii=False,indent=1))
+Path("notebooks/stage5_8h.ipynb").write_text(
+    json.dumps(
+        dict(
+            cells=cells,
+            nbformat=4,
+            nbformat_minor=4,
+            metadata=dict(
+                kernelspec=dict(name="python3", language="python", display_name="Python 3")
+            ),
+        ),
+        ensure_ascii=False,
+        indent=1,
+    )
+)

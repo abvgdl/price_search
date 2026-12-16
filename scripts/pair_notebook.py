@@ -1,25 +1,41 @@
 """Build the single JupyterHub launcher. No training data in the notebook."""
-from pathlib import Path
-import base64, hashlib, io, json, subprocess, sys, zipfile
 
-cells=[]
-def add(source,md=False):
-    cell=dict(cell_type='markdown' if md else 'code',metadata={},source=source.strip().splitlines(True))
+import base64
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+cells = []
+
+
+def add(source, md=False):
+    cell = dict(
+        cell_type="markdown" if md else "code", metadata={}, source=source.strip().splitlines(True)
+    )
     if not md:
-        compile(source,'cell','exec')
-        cell.update(outputs=[],execution_count=None)
+        compile(source, "cell", "exec")
+        cell.update(outputs=[], execution_count=None)
     cells.append(cell)
 
 
-archive=Path(sys.argv[1])
+archive = Path(sys.argv[1])
 with zipfile.ZipFile(archive) as z:
     assert z.testzip() is None
-sha=hashlib.sha256(archive.read_bytes()).hexdigest()
-bundle=io.BytesIO()
-with zipfile.ZipFile(bundle,'w',zipfile.ZIP_DEFLATED) as z:
-    for f in [Path('requirements-pair.txt'),Path('avito_price/conf/pair.yaml'),*sorted(Path('avito_price').glob('*.py'))]:
-        z.writestr(str(f),f.read_bytes())
-add('''# Этап 4 · Encoder + Decoder · отдельная A100 80 ГБ
+sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+bundle = io.BytesIO()
+with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as z:
+    for f in [
+        Path("requirements-pair.txt"),
+        Path("avito_price/conf/pair.yaml"),
+        *sorted(Path("avito_price").glob("*.py")),
+    ]:
+        z.writestr(str(f), f.read_bytes())
+add(
+    """# Этап 4 · Encoder + Decoder · отдельная A100 80 ГБ
 
 Загрузите этот файл и pair_inputs.zip в persistent_volume. Выберите отдельное ядро Python 3.10 или 3.11.
 Run All автоматически проверяет контроль, выполняет smoke на 80 диалогах, затем fast и full.
@@ -34,8 +50,11 @@ Run All автоматически проверяет контроль, выпо
 - submission использует зафиксированный выбор и готовые кеши
 
 В smoke нет отправки. В fast и full формируется answer.csv. Ноутбук ничего не отправляет на Stepik.
-Валидация исследовательская. Зафиксированные базовые модели уже видели train.''',True)
-add('''from pathlib import Path
+Валидация исследовательская. Зафиксированные базовые модели уже видели train.""",
+    True,
+)
+add(
+    """from pathlib import Path
 import os, sys, hashlib, json, shutil, fcntl, zipfile, subprocess, base64, time
 MODE = 'full'
 RUN = 'pair_v1'
@@ -61,8 +80,11 @@ def sha(path):
     return h.hexdigest()
 expected=%r
 git_sha=%r
-'''%(sha,subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()))
-add('''# Контроль целостности и распаковка только локальных входов проекта
+"""
+    % (sha, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+)
+add(
+    """# Контроль целостности и распаковка только локальных входов проекта
 source_bytes=base64.b64decode(%r)
 source_hash=hashlib.sha256(source_bytes).hexdigest()
 stamp=root/'run.json'
@@ -83,7 +105,9 @@ for name,checksum in json.loads((root/'manifest.json').read_text()).items():
     assert sha(root/name)==checksum,name
 assert sha(root/'checkpoint/model.safetensors')==json.loads((root/'control_metrics.json').read_text())['hashes']['model.safetensors']
 print('Входные файлы проверены',git_sha)
-'''%base64.b64encode(bundle.getvalue()).decode())
+"""
+    % base64.b64encode(bundle.getvalue()).decode()
+)
 add(r'''# Изолированное окружение. Не меняем torch, CUDA и torchaudio соседнего эксперимента.
 logs=root/'logs'
 logs.mkdir(exist_ok=True)
@@ -153,46 +177,57 @@ def show(variant):
             print(name,*[round(x,5) for x in vals])
     print('Выбран',report['selected'])
 phase('control')''')
-add('''# Smoke. Каждый вызов phase завершается вместе со своим CUDA-процессом.
+add("""# Smoke. Каждый вызов phase завершается вместе со своим CUDA-процессом.
 if MODE in ('smoke','fast','full'):
     for job in ['pool','qwen','tlite','evaluate']: phase(job,'smoke')
-    phase('export')''')
-add('''# Fast. Замороженные E5, CatBoost и dialogue_presence
-if MODE in ('fast','full'): phase('pool')''')
-for name in ['qwen','tlite']:
+    phase('export')""")
+add("""# Fast. Замороженные E5, CatBoost и dialogue_presence
+if MODE in ('fast','full'): phase('pool')""")
+for name in ["qwen", "tlite"]:
     add(f"""if MODE in ('fast','full'): phase('{name}')""")
-add('''# Первые ансамбли и независимый отчёт до обучения QA
+add("""# Первые ансамбли и независимый отчёт до обучения QA
 if MODE in ('fast','full','ensemble_only'):
     phase('evaluate')
     show('fast')
     phase('lock')
-    phase('export')''')
-add('''# QA. Проверка на 80 строках, затем обучение с возобновлением
+    phase('export')""")
+add("""# QA. Проверка на 80 строках, затем обучение с возобновлением
 if MODE=='full':
     phase('qa','smoke','full')
     phase('pool','smoke','full')
-    phase('qa','val','full')''')
-for name in ('pool','qwen','tlite'):
+    phase('qa','val','full')""")
+for name in ("pool", "qwen", "tlite"):
     add(f"""if MODE=='full': phase('{name}','val','full')""")
-add('''# Оценка расширенного пула
+add("""# Оценка расширенного пула
 if MODE=='full' or MODE=='ensemble_only' and (root/'val/full/pool.json').exists():
     phase('evaluate','val','full')
     show('full')
     phase('lock','val','full')
-    phase('export')''')
-add('''# Тест только после фиксации конфигурации
+    phase('export')""")
+add("""# Тест только после фиксации конфигурации
 if MODE in ('full','fast','submission'):
     print((root/'selection.json').read_text())
     for name in ['qa','pool','qwen','tlite','submit']: phase(name,'test')
-    print((root/'submission.json').read_text())''')
-add('''phase('export')
+    print((root/'submission.json').read_text())""")
+add("""phase('export')
 from IPython.display import FileLink,display
 for filename in ('pair_report.zip','answer.csv'):
     f=root/filename
     if f.exists():
         print(f)
         if f.is_relative_to(Path.cwd()): display(FileLink(str(f.relative_to(Path.cwd()))))
-lock.close()''')
-Path('notebooks/pair_a100.ipynb').write_text(json.dumps(dict(cells=cells,nbformat=4,nbformat_minor=4,
-    metadata=dict(kernelspec=dict(name='python3',language='python',display_name='Python 3'))),
-    ensure_ascii=False,indent=1))
+lock.close()""")
+Path("notebooks/pair_a100.ipynb").write_text(
+    json.dumps(
+        dict(
+            cells=cells,
+            nbformat=4,
+            nbformat_minor=4,
+            metadata=dict(
+                kernelspec=dict(name="python3", language="python", display_name="Python 3")
+            ),
+        ),
+        ensure_ascii=False,
+        indent=1,
+    )
+)

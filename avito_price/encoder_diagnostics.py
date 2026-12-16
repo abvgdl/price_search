@@ -49,9 +49,15 @@ def diagnose_split(dialogues, candidate_groups, scores, cutoff, ranked_rows=None
         score = float(row["catboost_score"]) if text else 0.0
         probability = float(row["dialogue_probability"])
         if text:
-            position = tuple(int(row[k]) for k in ("candidate_message", "candidate_start", "candidate_end"))
-            if not any((c.message_index, c.start, c.end, c.text) == (*position, text) for c in candidates):
-                raise ValueError(f"The saved first candidate does not exist on row {dialogue.row_id}")
+            position = tuple(
+                int(row[k]) for k in ("candidate_message", "candidate_start", "candidate_end")
+            )
+            if not any(
+                (c.message_index, c.start, c.end, c.text) == (*position, text) for c in candidates
+            ):
+                raise ValueError(
+                    f"The saved first candidate does not exist on row {dialogue.row_id}"
+                )
         else:
             if candidates:
                 raise ValueError(f"Saved first candidate is missing on row {dialogue.row_id}")
@@ -74,24 +80,41 @@ def diagnose_split(dialogues, candidate_groups, scores, cutoff, ranked_rows=None
 
         if ranked_rows is not None:
             ranked = ranked_rows[i]
-            if identity != tuple(str(ranked[key]) for key in ("row_id", "chat_id", "vertical", "target")):
+            if identity != tuple(
+                str(ranked[key]) for key in ("row_id", "chat_id", "vertical", "target")
+            ):
                 raise ValueError(f"CatBoost score row differs on row {dialogue.row_id}")
             original = ranked["candidates"]
             by_position = {(c.message_index, c.start, c.end): asdict(c) for c in candidates}
             if len(original) != len(candidates) or any(
                 {k: v for k, v in item.items() if k != "score"}
-                != by_position.get((item["message_index"], item["start"], item["end"])) for item in original
+                != by_position.get((item["message_index"], item["start"], item["end"]))
+                for item in original
             ):
                 raise ValueError(f"The generated candidate set changed on row {dialogue.row_id}")
-            if text and (not original or (original[0]["message_index"], original[0]["start"], original[0]["end"])
-                         != position or original[0]["text"] != text or original[0]["score"] != score):
-                raise ValueError(f"Top CatBoost candidate or score changed on row {dialogue.row_id}")
-            replay.append({
-                "row_id": dialogue.row_id, "chat_id": dialogue.chat_id, "vertical": dialogue.vertical,
-                "target": dialogue.target, "candidates": original,
-                "top_candidate": original[0] if original else None, "dialogue_probability": probability,
-                "decision_score": score * probability if text else None, "prediction": prediction,
-            })
+            if text and (
+                not original
+                or (original[0]["message_index"], original[0]["start"], original[0]["end"])
+                != position
+                or original[0]["text"] != text
+                or original[0]["score"] != score
+            ):
+                raise ValueError(
+                    f"Top CatBoost candidate or score changed on row {dialogue.row_id}"
+                )
+            replay.append(
+                {
+                    "row_id": dialogue.row_id,
+                    "chat_id": dialogue.chat_id,
+                    "vertical": dialogue.vertical,
+                    "target": dialogue.target,
+                    "candidates": original,
+                    "top_candidate": original[0] if original else None,
+                    "dialogue_probability": probability,
+                    "decision_score": score * probability if text else None,
+                    "prediction": prediction,
+                }
+            )
 
     total = Counter()
     for stat in counts.values():
@@ -110,7 +133,8 @@ def diagnose_split(dialogues, candidate_groups, scores, cutoff, ranked_rows=None
     diagnostic = {name: summarise(stat) for name, stat in counts.items()}
     diagnostic["overall"] = summarise(total)
     return {
-        "diagnostic": diagnostic, "exact_f1": exact_macro_f1(dialogues, predictions),
+        "diagnostic": diagnostic,
+        "exact_f1": exact_macro_f1(dialogues, predictions),
         "oracle_none_fixed_top": exact_macro_f1(dialogues, oracle),
     }, replay
 
@@ -124,14 +148,21 @@ def run(config):
     metrics = {"run_id": output.name, "versions": package_versions(), "seconds": {}}
     git = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     metrics["git_sha"] = git.stdout.strip() if git.returncode == 0 else None
-    with ZipFile(config["reference"]["presence"]) as presence, ZipFile(config["reference"]["catboost"]) as catboost:
+    with (
+        ZipFile(config["reference"]["presence"]) as presence,
+        ZipFile(config["reference"]["catboost"]) as catboost,
+    ):
         reference = json.loads(presence.read("eval_oof/metrics.json"))
         source_config = yaml.safe_load(presence.read("eval_oof/config.yaml"))
         cutoff = json.loads(presence.read("eval_oof/thresholds.json"))[POLICY]
         decl = json.loads(catboost.read("val_context/metrics.json"))
         if reference["data_sha256"]["val"] != decl["comparison_key"]["data_sha256"]["val"]:
             raise ValueError("Presence scores and CatBoost rankings use different validation data")
-        metrics["reference"] = {"presence_git_sha": reference["git_sha"], "catboost_git_sha": decl["git_sha"], "threshold": cutoff}
+        metrics["reference"] = {
+            "presence_git_sha": reference["git_sha"],
+            "catboost_git_sha": decl["git_sha"],
+            "threshold": cutoff,
+        }
         metrics["data_sha256"] = reference["data_sha256"]
 
         at = perf_counter()
@@ -144,7 +175,10 @@ def run(config):
             scores = read_csv_member(presence, f"eval_oof/{name}")
             ranks = None
             if split == "val":
-                ranks = [json.loads(line) for line in catboost.read("val_context/dialogues.jsonl").splitlines()]
+                ranks = [
+                    json.loads(line)
+                    for line in catboost.read("val_context/dialogues.jsonl").splitlines()
+                ]
             metrics[split], replay = diagnose_split(dialogues, groups, scores, cutoff, ranks)
             if split == "train":
                 training_dialogues = dialogues
@@ -155,23 +189,31 @@ def run(config):
                         stream.write(json.dumps(row, ensure_ascii=False) + "\n")
         actual, expected = metrics["val"]["exact_f1"], reference["val"][POLICY]
         if actual["by_vertical"] != expected["by_vertical"] or not isclose(
-            actual["macro_f1"], expected["macro_f1"], rel_tol=0.0, abs_tol=1e-12,
+            actual["macro_f1"],
+            expected["macro_f1"],
+            rel_tol=0.0,
+            abs_tol=1e-12,
         ):
             raise ValueError("Exact-match validation F1 differs from the reference run")
         metrics["seconds"]["replay"] = perf_counter() - at
 
     at = perf_counter()
-    classifier = fit_dialogue_presence(training_dialogues, source_config["dialogue_presence"], source_config["seed"])
+    classifier = fit_dialogue_presence(
+        training_dialogues, source_config["dialogue_presence"], source_config["seed"]
+    )
     dump(classifier, output / "dialogue_presence.joblib")
     probabilities = dialogue_probabilities(classifier, validation_dialogues)
     prediction_changes = sum(
-        score_decision(row["top_candidate"], float(row["catboost_score"] or 0), float(prob), cutoff) != row[POLICY]
+        score_decision(row["top_candidate"], float(row["catboost_score"] or 0), float(prob), cutoff)
+        != row[POLICY]
         for row, prob in zip(validation_scores, probabilities)
     )
     metrics["refit_checkpoint"] = {
         "val_decision_changes_using_frozen_catboost": prediction_changes,
-        "max_absolute_probability_difference": max(abs(float(prob) - float(row["dialogue_probability"]))
-                                                   for row, prob in zip(validation_scores, probabilities)),
+        "max_absolute_probability_difference": max(
+            abs(float(prob) - float(row["dialogue_probability"]))
+            for row, prob in zip(validation_scores, probabilities)
+        ),
     }
     metrics["seconds"]["refit_presence"] = perf_counter() - at
     metrics["seconds"]["total"] = perf_counter() - started

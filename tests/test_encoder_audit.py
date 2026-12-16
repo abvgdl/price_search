@@ -19,21 +19,32 @@ class EncoderDecisionAuditTest(unittest.TestCase):
             def ranking(top):
                 text, score = top
                 return [dict(candidates[text], score=score)] + [
-                    dict(candidate, score=0.01) for other, candidate in candidates.items() if other != text
+                    dict(candidate, score=0.01)
+                    for other, candidate in candidates.items()
+                    if other != text
                 ]
 
-            row = {key: getattr(dialogue, key) for key in ("row_id", "chat_id", "vertical", "target")}
-            row.update(dialogue_probability=0.5, catboost_ranking=ranking(old), encoder_ranking=ranking(new), predictions={})
+            row = {
+                key: getattr(dialogue, key) for key in ("row_id", "chat_id", "vertical", "target")
+            }
+            row.update(
+                dialogue_probability=0.5,
+                catboost_ranking=ranking(old),
+                encoder_ranking=ranking(new),
+                predictions={},
+            )
             return dialogue, row
 
-        dialogues, rankings = zip(*(
-            case(0, "1000", ("1000", 0.8), ("1000", 0.4)),
-            case(1, "1000", ("1000", 0.8), ("1200", 0.8)),
-            case(2, NONE, ("1000", 0.3), ("1200", 0.8)),
-            case(3, NONE, ("1200", 0.8), ("1000", 0.3)),
-            case(4, "1000", ("1200", 0.8), ("1000", 0.8)),
-            case(5, "1000", ("1000", 0.8), ("1000", 0.55)),
-        ))
+        dialogues, rankings = zip(
+            *(
+                case(0, "1000", ("1000", 0.8), ("1000", 0.4)),
+                case(1, "1000", ("1000", 0.8), ("1200", 0.8)),
+                case(2, NONE, ("1000", 0.3), ("1200", 0.8)),
+                case(3, NONE, ("1200", 0.8), ("1000", 0.3)),
+                case(4, "1000", ("1200", 0.8), ("1000", 0.8)),
+                case(5, "1000", ("1000", 0.8), ("1000", 0.55)),
+            )
+        )
         thresholds = {"baseline_original": 0.2, "catboost": 0.25, "encoder": 0.3}
         with TemporaryDirectory() as path:
             audit = Path(path) / "audit.jsonl"
@@ -45,7 +56,9 @@ class EncoderDecisionAuditTest(unittest.TestCase):
             self.assertEqual(transitions["new_false_prices"], 1)
             self.assertEqual(transitions["removed_false_prices"], 1)
             self.assertEqual(report["counts"]["encoder"]["Services"]["exact_top_to_none"], 2)
-            self.assertEqual(report["counts"]["encoder_at_catboost_cutoff"]["Services"]["exact_top_to_none"], 1)
+            self.assertEqual(
+                report["counts"]["encoder_at_catboost_cutoff"]["Services"]["exact_top_to_none"], 1
+            )
             self.assertIn("ranking_signals", json.loads(audit.read_text().splitlines()[1]))
             rankings[0]["encoder_ranking"].pop()
             with self.assertRaisesRegex(ValueError, "different candidates"):

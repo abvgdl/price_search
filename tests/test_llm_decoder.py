@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from avito_price.data import Dialogue, Message, NONE
+from avito_price.data import NONE, Dialogue, Message
 from avito_price.decoder_backend import decoder_source
 from avito_price.decoder_data import choose_k, read_jsonl, record, resume_response_cache
 from avito_price.decoder_metrics import cascade_answers, compare
@@ -16,12 +16,21 @@ from avito_price.llm_decoder import decode_mode
 
 class DecoderExperimentTest(unittest.TestCase):
     def setUp(self):
-        self.dialogue = Dialogue(0, "chat", "Services", (
-            Message(True, "Предложите цену"), Message(False, "500 дорого, могу 300"),
-        ), "300")
+        self.dialogue = Dialogue(
+            0,
+            "chat",
+            "Services",
+            (
+                Message(True, "Предложите цену"),
+                Message(False, "500 дорого, могу 300"),
+            ),
+            "300",
+        )
         start = self.dialogue.messages[1].text.index("300")
-        self.choices = [{"message_index": 1, "start": 0, "end": 3, "text": "500", "score": 0.6},
-                        {"message_index": 1, "start": start, "end": start + 3, "text": "300", "score": 0.55}]
+        self.choices = [
+            {"message_index": 1, "start": 0, "end": 3, "text": "500", "score": 0.6},
+            {"message_index": 1, "start": start, "end": start + 3, "text": "300", "score": 0.55},
+        ]
 
     def test_strict_ids_and_evidence(self):
         self.assertEqual(parse_response(" ID: 2 ", "direct_id", 2, 2), 2)
@@ -29,8 +38,12 @@ class DecoderExperimentTest(unittest.TestCase):
         self.assertIsNone(parse_response("ID: 3", "direct_id", 2, 2))
         self.assertIsNone(parse_response("ID: 2, цена 300", "direct_id", 2, 2))
         self.assertIsNone(parse_response("ID: 2", "evidence_then_id", 2, 2))
-        self.assertIsNone(parse_response("ОПОРА: 3 | РОЛЬ: предложение\nID: 2", "evidence_then_id", 2, 2))
-        self.assertEqual(parse_response("ОПОРА: 2 | РОЛЬ: предложение\nID: 2", "evidence_then_id", 2, 2), 2)
+        self.assertIsNone(
+            parse_response("ОПОРА: 3 | РОЛЬ: предложение\nID: 2", "evidence_then_id", 2, 2)
+        )
+        self.assertEqual(
+            parse_response("ОПОРА: 2 | РОЛЬ: предложение\nID: 2", "evidence_then_id", 2, 2), 2
+        )
 
     def test_prompt_uses_one_based_roles_and_fixed_candidates(self):
         direct = build_prompt(self.dialogue, self.choices, [], "direct_id")
@@ -63,14 +76,19 @@ class DecoderExperimentTest(unittest.TestCase):
 
     def test_persistent_decoder_snapshot_downloads_missing_shards_once(self):
         model, revision = "test/decoder", "pinned-revision"
-        with TemporaryDirectory() as output, patch.dict(os.environ, {"AVITO_DECODER_HUB_CACHE": output}):
+        with (
+            TemporaryDirectory() as output,
+            patch.dict(os.environ, {"AVITO_DECODER_HUB_CACHE": output}),
+        ):
             cache = Path(output).resolve()
             snapshot = cache / "models--test--decoder" / "snapshots" / revision
             snapshot.mkdir(parents=True)
             for name in ("config.json", "tokenizer_config.json", "tokenizer.json"):
                 (snapshot / name).write_text("{}", encoding="utf-8")
             index = {"weight_map": {"parameter": "model-00001-of-00001.safetensors"}}
-            (snapshot / "model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
+            (snapshot / "model.safetensors.index.json").write_text(
+                json.dumps(index), encoding="utf-8"
+            )
             shard = snapshot / "model-00001-of-00001.safetensors"
 
             def finish_download(**_):
@@ -78,9 +96,15 @@ class DecoderExperimentTest(unittest.TestCase):
                 return str(snapshot)
 
             download = Mock(side_effect=finish_download)
-            with patch.dict("sys.modules", {"huggingface_hub": SimpleNamespace(snapshot_download=download)}):
-                self.assertEqual(decoder_source(model, revision), (str(snapshot), {"local_files_only": True}))
-                self.assertEqual(decoder_source(model, revision), (str(snapshot), {"local_files_only": True}))
+            with patch.dict(
+                "sys.modules", {"huggingface_hub": SimpleNamespace(snapshot_download=download)}
+            ):
+                self.assertEqual(
+                    decoder_source(model, revision), (str(snapshot), {"local_files_only": True})
+                )
+                self.assertEqual(
+                    decoder_source(model, revision), (str(snapshot), {"local_files_only": True})
+                )
                 download.assert_called_once()
                 self.assertEqual(download.call_args.kwargs["cache_dir"], cache)
                 self.assertEqual(download.call_args.kwargs["revision"], revision)

@@ -14,13 +14,18 @@ from joblib import load
 
 from .candidates import generate
 from .data import NONE, VERTICALS, load_dialogues, write_csv, write_submission
+from .dialogue_presence import dialogue_probabilities
 from .encoder_audit import compare_decisions
 from .encoder_diagnostics import POLICY, diagnose_split, read_csv_member, score_decision
 from .encoder_ranker import (
-    competitive_examples, encode_dialogue_candidates, fit_ranker, load_tokenizer,
-    score_encoded_groups, score_ranker, select_device,
+    competitive_examples,
+    encode_dialogue_candidates,
+    fit_ranker,
+    load_tokenizer,
+    score_encoded_groups,
+    score_ranker,
+    select_device,
 )
-from .dialogue_presence import dialogue_probabilities
 from .metrics import exact_macro_f1, ranking_metrics
 from .ranking import rank
 from .run import fingerprint, package_versions, thresholds, write_json
@@ -45,17 +50,25 @@ def saved_top(rows):
 
 
 def predict(top, probabilities, threshold):
-    return [score_decision(text, score, probability, threshold) for (text, score), probability in zip(top, probabilities)]
+    return [
+        score_decision(text, score, probability, threshold)
+        for (text, score), probability in zip(top, probabilities)
+    ]
 
 
 def calibrate(dialogues, baseline, encoder, probabilities, grid):
     rows = [
-        (threshold, exact_macro_f1(dialogues, predict(baseline, probabilities, threshold))["macro_f1"],
-         exact_macro_f1(dialogues, predict(encoder, probabilities, threshold))["macro_f1"])
+        (
+            threshold,
+            exact_macro_f1(dialogues, predict(baseline, probabilities, threshold))["macro_f1"],
+            exact_macro_f1(dialogues, predict(encoder, probabilities, threshold))["macro_f1"],
+        )
         for threshold in grid
     ]
-    return {"catboost": max(rows, key=lambda row: (row[1], row[0]))[0],
-            "encoder": max(rows, key=lambda row: (row[2], row[0]))[0]}, rows
+    return {
+        "catboost": max(rows, key=lambda row: (row[1], row[0]))[0],
+        "encoder": max(rows, key=lambda row: (row[2], row[0]))[0],
+    }, rows
 
 
 def ranking_changes(dialogues, baseline_groups, baseline, encoder):
@@ -74,14 +87,25 @@ def ranking_changes(dialogues, baseline_groups, baseline, encoder):
     return {name: dict(value) for name, value in sections.items()}
 
 
-def audit_val(output, dialogues, saved_rows, baseline_ranked, encoder_ranked, probabilities, predictions):
+def audit_val(
+    output, dialogues, saved_rows, baseline_ranked, encoder_ranked, probabilities, predictions
+):
     with (output / "val_rankings.jsonl").open("w", encoding="utf8") as stream:
-        for i, (dialogue, baseline, encoder, probability) in enumerate(zip(dialogues, baseline_ranked, encoder_ranked, probabilities)):
+        for i, (dialogue, baseline, encoder, probability) in enumerate(
+            zip(dialogues, baseline_ranked, encoder_ranked, probabilities)
+        ):
             row = {
-                "row_id": dialogue.row_id, "chat_id": dialogue.chat_id, "vertical": dialogue.vertical,
-                "target": dialogue.target, "dialogue_probability": probability, "catboost_ranking": baseline["candidates"],
-                "encoder_ranking": [dict(asdict(item.candidate), score=item.score) for item in encoder],
-                "catboost_top": saved_rows[i]["top_candidate"], "encoder_top": encoder[0].candidate.text if encoder else "",
+                "row_id": dialogue.row_id,
+                "chat_id": dialogue.chat_id,
+                "vertical": dialogue.vertical,
+                "target": dialogue.target,
+                "dialogue_probability": probability,
+                "catboost_ranking": baseline["candidates"],
+                "encoder_ranking": [
+                    dict(asdict(item.candidate), score=item.score) for item in encoder
+                ],
+                "catboost_top": saved_rows[i]["top_candidate"],
+                "encoder_top": encoder[0].candidate.text if encoder else "",
                 "predictions": {name: answers[i] for name, answers in predictions.items()},
             }
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -106,8 +130,13 @@ def run_saved_audit(config):
     output.mkdir(parents=True, exist_ok=True)
     if (output / "val_decisions.jsonl").exists():
         raise ValueError(f"Use a new audit directory: {output}")
-    report = decision_audit(output, load_dialogues(val_path, labelled=True), previous / "val_rankings.jsonl", cutoff)
-    write_json(output / "decision_audit.json", {"evaluation_run": str(previous), "thresholds": cutoff, **report})
+    report = decision_audit(
+        output, load_dialogues(val_path, labelled=True), previous / "val_rankings.jsonl", cutoff
+    )
+    write_json(
+        output / "decision_audit.json",
+        {"evaluation_run": str(previous), "thresholds": cutoff, **report},
+    )
     print(f"Saved decision audit to {output}")
 
 
@@ -140,7 +169,10 @@ def run_evaluation(config):
     write_json(output / "config.json", config)
     timings = {"load_tokenizer": perf_counter() - started}
 
-    with ZipFile(config["reference"]["presence"]) as presence, ZipFile(config["reference"]["catboost"]) as catboost:
+    with (
+        ZipFile(config["reference"]["presence"]) as presence,
+        ZipFile(config["reference"]["catboost"]) as catboost,
+    ):
         reference = json.loads(presence.read("eval_oof/metrics.json"))
         base_cutoff = json.loads(presence.read("eval_oof/thresholds.json"))[POLICY]
         baseline_config = yaml.safe_load(presence.read("eval_oof/config.yaml"))
@@ -152,13 +184,20 @@ def run_evaluation(config):
         train_groups = generate(train, generator)
         oof = read_csv_member(presence, "eval_oof/train_oof_predictions.csv")
         diagnose_split(train, train_groups, oof, base_cutoff)
-        calibration = [i for i, row in enumerate(oof) if int(row["fold"]) == config["calibration_fold"]]
+        calibration = [
+            i for i, row in enumerate(oof) if int(row["fold"]) == config["calibration_fold"]
+        ]
         fitting = [i for i, row in enumerate(oof) if int(row["fold"]) != config["calibration_fold"]]
         if not calibration or not fitting:
             raise ValueError("Choose a nonempty calibration fold from the archived OOF run")
 
         at = perf_counter()
-        examples = encoded_examples([train[i] for i in fitting], [train_groups[i] for i in fitting], tokenizer, settings["max_length"])
+        examples = encoded_examples(
+            [train[i] for i in fitting],
+            [train_groups[i] for i in fitting],
+            tokenizer,
+            settings["max_length"],
+        )
         training_examples = len(examples)
         calibration_dialogues = [train[i] for i in calibration]
         calibration_groups = [train_groups[i] for i in calibration]
@@ -186,29 +225,55 @@ def run_evaluation(config):
             if improved or refit_last_epoch:
                 selected_epoch, selected_top = epoch, tops
             temporary = output / "calibration_epochs.json.tmp"
-            write_json(temporary, {"best_top1_epoch": best_epoch, "selected_epoch": selected_epoch,
-                                   "epochs": calibration_epochs})
+            write_json(
+                temporary,
+                {
+                    "best_top1_epoch": best_epoch,
+                    "selected_epoch": selected_epoch,
+                    "epochs": calibration_epochs,
+                },
+            )
             temporary.replace(output / "calibration_epochs.json")
             print(f"Held-out train fold top-1 at epoch {epoch}: {overall}", flush=True)
 
         select_epoch = config["select_epoch_on_fold"]
         calibration_model, calibration_losses = fit_ranker(
-            tokenizer, examples, settings, config["seed"], device, evaluate_epoch if select_epoch else None,
+            tokenizer,
+            examples,
+            settings,
+            config["seed"],
+            device,
+            evaluate_epoch if select_epoch else None,
         )
         if not select_epoch:
             evaluate_epoch(settings["epochs"], calibration_model, calibration_losses[-1])
         del calibration_model
         probabilities = [float(row["dialogue_probability"]) for row in calibration_rows]
-        cutoff, grid = calibrate(calibration_dialogues, base_top, selected_top, probabilities, thresholds(config["decision"]))
+        cutoff, grid = calibrate(
+            calibration_dialogues,
+            base_top,
+            selected_top,
+            probabilities,
+            thresholds(config["decision"]),
+        )
         cutoffs = {"baseline_original": base_cutoff, **cutoff}
         write_json(output / "thresholds.json", cutoffs)
-        write_csv(output / "threshold_grid.csv", ("threshold", "catboost_macro_f1", "encoder_macro_f1"), grid)
+        write_csv(
+            output / "threshold_grid.csv",
+            ("threshold", "catboost_macro_f1", "encoder_macro_f1"),
+            grid,
+        )
         timings["fit_and_calibrate"] = perf_counter() - at
-        print(f"Epoch {selected_epoch} and thresholds locked on train fold {config['calibration_fold']}: {cutoff}", flush=True)
+        print(
+            f"Epoch {selected_epoch} and thresholds locked on train fold {config['calibration_fold']}: {cutoff}",
+            flush=True,
+        )
 
         at = perf_counter()
         examples = encoded_examples(train, train_groups, tokenizer, settings["max_length"])
-        ranker, losses = fit_ranker(tokenizer, examples, dict(settings, epochs=selected_epoch), config["seed"], device)
+        ranker, losses = fit_ranker(
+            tokenizer, examples, dict(settings, epochs=selected_epoch), config["seed"], device
+        )
         ranker.save_pretrained(output / "checkpoint", safe_serialization=True)
         tokenizer.save_pretrained(output / "checkpoint")
         timings["full_fit"] = perf_counter() - at
@@ -220,45 +285,76 @@ def run_evaluation(config):
         val = load_dialogues(val_path, labelled=True)
         val_groups = generate(val, generator)
         val_rows = read_csv_member(presence, "eval_oof/val_predictions.csv")
-        baseline_ranked = [json.loads(line) for line in catboost.read("val_context/dialogues.jsonl").splitlines()]
+        baseline_ranked = [
+            json.loads(line) for line in catboost.read("val_context/dialogues.jsonl").splitlines()
+        ]
         validation, _ = diagnose_split(val, val_groups, val_rows, base_cutoff, baseline_ranked)
         baseline_top = saved_top(val_rows)
-        encoder_ranked = rank(val_groups, score_ranker(ranker, tokenizer, val, val_groups, settings, device))
+        encoder_ranked = rank(
+            val_groups, score_ranker(ranker, tokenizer, val, val_groups, settings, device)
+        )
         probabilities = [float(row["dialogue_probability"]) for row in val_rows]
         predictions = {
             "catboost_original": predict(baseline_top, probabilities, base_cutoff),
             "catboost_recalibrated": predict(baseline_top, probabilities, cutoff["catboost"]),
             "encoder": predict(top_scores(encoder_ranked), probabilities, cutoff["encoder"]),
         }
-        audit_val(output, val, val_rows, baseline_ranked, encoder_ranked, probabilities, predictions)
+        audit_val(
+            output, val, val_rows, baseline_ranked, encoder_ranked, probabilities, predictions
+        )
         decisions = decision_audit(output, val, output / "val_rankings.jsonl", cutoffs)
         write_json(output / "decision_audit.json", decisions)
         timings["validation"] = perf_counter() - at
 
     results = {name: exact_macro_f1(val, answers) for name, answers in predictions.items()}
     changes = ranking_changes(val, val_groups, baseline_top, top_scores(encoder_ranked))
-    selected = ("encoder" if results["encoder"]["macro_f1"] > max(results[name]["macro_f1"] for name in (
-        "catboost_original", "catboost_recalibrated",
-    )) and changes["overall"]["top_corrected"] > changes["overall"]["top_broken"] else "stage_two")
+    selected = (
+        "encoder"
+        if results["encoder"]["macro_f1"]
+        > max(
+            results[name]["macro_f1"]
+            for name in (
+                "catboost_original",
+                "catboost_recalibrated",
+            )
+        )
+        and changes["overall"]["top_corrected"] > changes["overall"]["top_broken"]
+        else "stage_two"
+    )
     timings["total"] = perf_counter() - started
     metrics = {
-        "baseline_source_sha": reference["git_sha"], "data_sha256": reference["data_sha256"], "device": str(device),
+        "baseline_source_sha": reference["git_sha"],
+        "data_sha256": reference["data_sha256"],
+        "device": str(device),
         "checkpoint_revision": getattr(ranker.config, "_commit_hash", None),
         "model_parameters": sum(parameter.numel() for parameter in ranker.parameters()),
-        "versions": {**package_versions(), "torch": version("torch"), "transformers": version("transformers")},
+        "versions": {
+            **package_versions(),
+            "torch": version("torch"),
+            "transformers": version("transformers"),
+        },
         "selected_policy": selected,
-        "best_top1_epoch": best_epoch, "selected_epoch": selected_epoch,
-        "calibration_epoch_top1": calibration_epochs, "thresholds": cutoffs,
-        "calibration_dialogues": len(calibration), "calibration_fit_candidates": training_examples,
-        "full_fit_candidates": len(examples), "loss": {"calibration_fit": calibration_losses, "full_fit": losses},
-        "coverage": validation["diagnostic"], "ranking_changes": changes,
-        "encoder_ranking": ranking_metrics(val, encoder_ranked), "val": results, "seconds": timings,
+        "best_top1_epoch": best_epoch,
+        "selected_epoch": selected_epoch,
+        "calibration_epoch_top1": calibration_epochs,
+        "thresholds": cutoffs,
+        "calibration_dialogues": len(calibration),
+        "calibration_fit_candidates": training_examples,
+        "full_fit_candidates": len(examples),
+        "loss": {"calibration_fit": calibration_losses, "full_fit": losses},
+        "coverage": validation["diagnostic"],
+        "ranking_changes": changes,
+        "encoder_ranking": ranking_metrics(val, encoder_ranked),
+        "val": results,
+        "seconds": timings,
         "decision_audit": decisions,
     }
     write_json(output / "metrics.json", metrics)
     checkpoint_archive = archive_checkpoint(output)
     for name, result in results.items():
-        print(f"{name}: macro-F1 {result['macro_f1']:.6f}, Services {result['by_vertical']['Services']['f1']:.6f}")
+        print(
+            f"{name}: macro-F1 {result['macro_f1']:.6f}, Services {result['by_vertical']['Services']['f1']:.6f}"
+        )
     for name, change in changes.items():
         print(f"{name} top-1 before NONE: {change}")
     print(f"Selected: {selected}. Run saved to {output}. Checkpoint archive: {checkpoint_archive}")
@@ -272,24 +368,34 @@ def run_submission(config):
     previous = Path(config["evaluation_run"])
     metrics = json.loads((previous / "metrics.json").read_text(encoding="utf8"))
     if metrics["selected_policy"] != "encoder":
-        raise ValueError("This comparison selected the stage-two baseline; use its existing submission")
+        raise ValueError(
+            "This comparison selected the stage-two baseline; use its existing submission"
+        )
     with ZipFile(config["reference"]["presence"]) as presence:
         reference = json.loads(presence.read("eval_oof/metrics.json"))
         generator = yaml.safe_load(presence.read("eval_oof/config.yaml"))["generator"]["mode"]
     if reference["git_sha"] != metrics["baseline_source_sha"]:
         raise ValueError("Use the same dialogue presence reference as the evaluation run")
     presence_checkpoint = Path(config["presence_checkpoint"])
-    presence_metrics = json.loads((presence_checkpoint.parent / "metrics.json").read_text(encoding="utf8"))
-    if presence_metrics["reference"]["presence_git_sha"] != reference["git_sha"] or presence_metrics["refit_checkpoint"][
-        "val_decision_changes_using_frozen_catboost"
-    ] != 0:
+    presence_metrics = json.loads(
+        (presence_checkpoint.parent / "metrics.json").read_text(encoding="utf8")
+    )
+    if (
+        presence_metrics["reference"]["presence_git_sha"] != reference["git_sha"]
+        or presence_metrics["refit_checkpoint"]["val_decision_changes_using_frozen_catboost"] != 0
+    ):
         raise ValueError("Use the verified dialogue presence checkpoint for this baseline")
 
     evaluation_config = json.loads((previous / "config.json").read_text(encoding="utf8"))
-    settings = dict(evaluation_config["encoder"], device=config["encoder"]["device"], threads=config["encoder"]["threads"])
+    settings = dict(
+        evaluation_config["encoder"],
+        device=config["encoder"]["device"],
+        threads=config["encoder"]["threads"],
+    )
     device = select_device(settings)
-    ranker = AutoModelForSequenceClassification.from_pretrained(previous / "checkpoint", trust_remote_code=False,
-                                                               use_safetensors=True).to(device)
+    ranker = AutoModelForSequenceClassification.from_pretrained(
+        previous / "checkpoint", trust_remote_code=False, use_safetensors=True
+    ).to(device)
     tokenizer = load_tokenizer(previous / "checkpoint", None)
     classifier = load(presence_checkpoint)
     cutoff = json.loads((previous / "thresholds.json").read_text(encoding="utf8"))["encoder"]
@@ -325,7 +431,9 @@ def main():
         parser.add_argument("--model")
         parser.add_argument("--output-dir")
         args = parser.parse_args(sys.argv[2:])
-        config = yaml.safe_load(CONFIG_PATH.with_name("encoder_diagnostics.yaml").read_text(encoding="utf8"))
+        config = yaml.safe_load(
+            CONFIG_PATH.with_name("encoder_diagnostics.yaml").read_text(encoding="utf8")
+        )
         config.update(yaml.safe_load(CONFIG_PATH.read_text(encoding="utf8")))
         config.pop("defaults")
         if args.model:

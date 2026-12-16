@@ -1,1 +1,1 @@
-"""Baseline for extracting buyer price spans."""
+"""Extract the maximum price offered or accepted by the buyer."""

@@ -15,19 +15,27 @@ class CandidateTest(unittest.TestCase):
 
     def test_exact_buyer_spans_and_normalization(self):
         buyer = "12 000, 12,5к, 13 тысяч, 500 ₽ и 60-80 к; шесть сотен; лям; <PERSON_NAME-#7>"
-        dialogue = Dialogue(0, "0001", "Goods", (Message(True, "999999"), Message(False, buyer)), "NONE")
+        dialogue = Dialogue(
+            0, "0001", "Goods", (Message(True, "999999"), Message(False, buyer)), "NONE"
+        )
         numeric = extract_candidates(dialogue, "numeric")
         extended = extract_candidates(dialogue, "extended")
         values = {candidate.text: candidate.value for candidate in extended}
         for text, value in {
-            "12 000": 12000, "12,5к": 12500, "13 тысяч": 13000, "500 ₽": 500,
-            "80 к": 80000, "60-80 к": 80000, "шесть сотен": 600, "лям": 1000000,
+            "12 000": 12000,
+            "12,5к": 12500,
+            "13 тысяч": 13000,
+            "500 ₽": 500,
+            "80 к": 80000,
+            "60-80 к": 80000,
+            "шесть сотен": 600,
+            "лям": 1000000,
         }.items():
             self.assertEqual(values[text], value)
         self.assertTrue(set(numeric) <= set(extended))
         self.assertNotIn("7", values)
         self.assertNotIn("999999", values)
-        self.assertTrue(all(buyer[c.start:c.end] == c.text for c in extended))
+        self.assertTrue(all(buyer[c.start : c.end] == c.text for c in extended))
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "candidates.csv"

@@ -1,50 +1,81 @@
 """Build the portable code-only A100 notebook. Private inputs stay in a separate ZIP."""
+
 import base64
 import hashlib
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 
 def bundle():
     buf = io.BytesIO()
-    modules = ['__init__','data','candidates','metrics','ranking','price_classifier','dialogue_presence',
-               'pair_io','pair_qa','pair_eval','encoder_ranker','stage4_store','stage5_model','stage5_eval',
-               'stage5_train','budget','budget_models','budget_eval','compact']
-    with zipfile.ZipFile(buf,'w') as z:
-        def add(name,data):
-            z.writestr(zipfile.ZipInfo(name),data,compress_type=zipfile.ZIP_DEFLATED)
+    modules = [
+        "__init__",
+        "data",
+        "candidates",
+        "metrics",
+        "ranking",
+        "price_classifier",
+        "dialogue_presence",
+        "pair_io",
+        "pair_qa",
+        "pair_eval",
+        "encoder_ranker",
+        "stage4_store",
+        "stage5_model",
+        "stage5_eval",
+        "stage5_train",
+        "budget",
+        "budget_models",
+        "budget_eval",
+        "compact",
+    ]
+    with zipfile.ZipFile(buf, "w") as z:
+
+        def add(name, data):
+            z.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+
         for name in modules:
-            path = Path('avito_price')/(name+'.py')
-            add(str(path),path.read_bytes())
-        add('end2end_runner.py',Path('scripts/end2end_runner.py').read_bytes())
-        add('runner.py',Path('scripts/compact_runner.py').read_bytes())
-        add('supervisor.py',Path('scripts/budget_runner.py').read_bytes())
-        add('launch.py',"""import transformers.utils.import_utils as u
+            path = Path("avito_price") / (name + ".py")
+            add(str(path), path.read_bytes())
+        add("end2end_runner.py", Path("scripts/end2end_runner.py").read_bytes())
+        add("runner.py", Path("scripts/compact_runner.py").read_bytes())
+        add("supervisor.py", Path("scripts/budget_runner.py").read_bytes())
+        add(
+            "launch.py",
+            """import transformers.utils.import_utils as u
 u._torchvision_available = u._torchaudio_available = u._librosa_available = False
 import runpy
 runpy.run_module('avito_price.compact',run_name='__main__')
-""")
+""",
+        )
     return buf.getvalue()
 
 
-cells=[]
-def add(source,markdown=False):
-    cell = dict(cell_type='markdown' if markdown else 'code',metadata={},source=source.strip().splitlines(True))
+cells = []
+
+
+def add(source, markdown=False):
+    cell = dict(
+        cell_type="markdown" if markdown else "code",
+        metadata={},
+        source=source.strip().splitlines(True),
+    )
     if not markdown:
-        compile(source,'cell','exec')
-        cell.update(outputs=[],execution_count=None)
+        compile(source, "cell", "exec")
+        cell.update(outputs=[], execution_count=None)
     cells.append(cell)
 
 
 with zipfile.ZipFile(sys.argv[1]) as z:
-    manifest_hash = hashlib.sha256(z.read('manifest.json')).hexdigest()
+    manifest_hash = hashlib.sha256(z.read("manifest.json")).hexdigest()
 code = bundle()
-revision = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-add("""# Compact · Regex + QA → R3 → L2
+revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+add(
+    """# Compact · Regex + QA → R3 → L2
 В persistent_volume нужны compact_inputs.zip и исходные модели Q1, R3, L2 из stage5_v2 или stage5_weights.zip.
 Запустите Run All в ядре Stage 5 на A100. После перезапуска используйте тот же RUN.
 Для папки моделей оставьте около 3 ГиБ дополнительно, для распаковки весов из ZIP ещё 5 ГиБ.
@@ -53,7 +84,9 @@ add("""# Compact · Regex + QA → R3 → L2
 Финальное дообучение каждого варианта заново использует обе части. Оценка val исследовательская.
 В секции live отдельная проверка на сохранённых списках из прошлого запуска.
 compact_weights.zip содержит изменённые параметры и требует исходного L2 для восстановления.
-""",True)
+""",
+    True,
+)
 add("""RUN = 'compact_v1'
 VOLUME = None
 WEIGHTS = None  # при необходимости путь к stage5_weights.zip или папке stage5_v2
@@ -75,7 +108,14 @@ if not archive or not archive.is_file():
     raise FileNotFoundError('Поместите compact_inputs.zip в persistent_volume или задайте INPUT')
 print(root,archive)
 """)
-add("source = base64.b64decode("+repr(base64.b64encode(code).decode())+")\nmanifest = "+repr(manifest_hash)+"\nrevision = "+repr(revision))
+add(
+    "source = base64.b64decode("
+    + repr(base64.b64encode(code).decode())
+    + ")\nmanifest = "
+    + repr(manifest_hash)
+    + "\nrevision = "
+    + repr(revision)
+)
 add("""import importlib.util
 with (root/'run.lock').open('a') as lock:
     fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -102,6 +142,18 @@ import os
 for name in ('compact_report.zip','compact_weights.zip','answer.csv'):
     display(FileLink(os.path.relpath(root/name)))
 """)
-Path('notebooks/compact_a100.ipynb').write_text(json.dumps(dict(cells=cells,metadata=dict(
-    kernelspec=dict(display_name='Python 3',language='python',name='python3')),nbformat=4,nbformat_minor=4),
-    ensure_ascii=False,indent=1)+'\n')
+Path("notebooks/compact_a100.ipynb").write_text(
+    json.dumps(
+        dict(
+            cells=cells,
+            metadata=dict(
+                kernelspec=dict(display_name="Python 3", language="python", name="python3")
+            ),
+            nbformat=4,
+            nbformat_minor=4,
+        ),
+        ensure_ascii=False,
+        indent=1,
+    )
+    + "\n"
+)

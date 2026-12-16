@@ -33,7 +33,10 @@ def ranking_metrics(dialogues, ranked, ks=(1, 3, 5)):
     for dialogue, group in zip(dialogues, ranked):
         if dialogue.target in (None, NONE):
             continue
-        position = next((i for i, item in enumerate(group, start=1) if item.candidate.text == dialogue.target), 0)
+        position = next(
+            (i for i, item in enumerate(group, start=1) if item.candidate.text == dialogue.target),
+            0,
+        )
         first_gold[dialogue.vertical].append(position)
         first_gold["overall"].append(position)
 
@@ -45,13 +48,19 @@ def ranking_metrics(dialogues, ranked, ks=(1, 3, 5)):
             "covered_dialogues": len(covered),
             "mrr": ratio(sum(1 / i for i in covered), len(positions)),
             "mrr_given_coverage": ratio(sum(1 / i for i in covered), len(covered)),
-            "recall_at_k": {k: ratio(sum(0 < i <= k for i in positions), len(positions)) for k in ks},
-            "recall_at_k_given_coverage": {k: ratio(sum(i <= k for i in covered), len(covered)) for k in ks},
+            "recall_at_k": {
+                k: ratio(sum(0 < i <= k for i in positions), len(positions)) for k in ks
+            },
+            "recall_at_k_given_coverage": {
+                k: ratio(sum(i <= k for i in covered), len(covered)) for k in ks
+            },
         }
     return result
 
 
 def oracle_metrics(dialogues, groups):
-    predictions = [d.target if d.target != NONE and any(c.text == d.target for c in group) else NONE
-                   for d, group in zip(dialogues, groups)]
+    predictions = [
+        d.target if d.target != NONE and any(c.text == d.target for c in group) else NONE
+        for d, group in zip(dialogues, groups)
+    ]
     return exact_macro_f1(dialogues, predictions)

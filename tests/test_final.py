@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from avito_price.data import Dialogue, Message, NONE
+from avito_price.data import NONE, Dialogue, Message
 from avito_price.final import run, validate_menu
 from avito_price.pair_io import group
 

@@ -27,35 +27,51 @@ def dialogue_features(dialogues, groups):
     for dialogue, candidates in zip(dialogues, groups):
         messages = [message.text for message in dialogue.messages if not message.side]
         text = "\n [SEP] \n".join(PLACEHOLDER.sub(" ", message) for message in messages)
-        rows.append({
-            "text": DIGITS.sub("0", text),
-            "vertical": dialogue.vertical,
-            "buyer_messages": math.log1p(len(messages)),
-            "candidates": math.log1p(len(candidates)),
-            "candidate_messages": math.log1p(len({candidate.message_index for candidate in candidates})),
-            "currency": int(any(CURRENCY_HINT.search(candidate.text) for candidate in candidates)),
-            "negotiation": int(any(NEGOTIATION.search(message) for message in messages)),
-        })
+        rows.append(
+            {
+                "text": DIGITS.sub("0", text),
+                "vertical": dialogue.vertical,
+                "buyer_messages": math.log1p(len(messages)),
+                "candidates": math.log1p(len(candidates)),
+                "candidate_messages": math.log1p(
+                    len({candidate.message_index for candidate in candidates})
+                ),
+                "currency": int(
+                    any(CURRENCY_HINT.search(candidate.text) for candidate in candidates)
+                ),
+                "negotiation": int(any(NEGOTIATION.search(message) for message in messages)),
+            }
+        )
     return DataFrame(rows)
 
 
 def price_labels(dialogues):
     if any(dialogue.target is None for dialogue in dialogues):
-        raise ValueError("The price classifier requires labelled dialogues for training and evaluation")
+        raise ValueError(
+            "The price classifier requires labelled dialogues for training and evaluation"
+        )
     return np.asarray([dialogue.target != NONE for dialogue in dialogues])
 
 
 def fit_classifier(dialogues, groups, config, seed):
     common = {"min_df": config["min_df"], "sublinear_tf": True, "dtype": np.float64}
-    features = ColumnTransformer([
-        ("chars", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), **common), "text"),
-        ("words", TfidfVectorizer(ngram_range=(1, 2), **common), "text"),
-        ("vertical", OneHotEncoder(handle_unknown="ignore"), ["vertical"]),
-        ("counts", "passthrough", list(COUNT_FEATURES)),
-    ])
-    model = make_pipeline(features, LogisticRegression(
-        C=config["c"], solver="liblinear", max_iter=500, random_state=seed,
-    ))
+    features = ColumnTransformer(
+        [
+            ("chars", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), **common), "text"),
+            ("words", TfidfVectorizer(ngram_range=(1, 2), **common), "text"),
+            ("vertical", OneHotEncoder(handle_unknown="ignore"), ["vertical"]),
+            ("counts", "passthrough", list(COUNT_FEATURES)),
+        ]
+    )
+    model = make_pipeline(
+        features,
+        LogisticRegression(
+            C=config["c"],
+            solver="liblinear",
+            max_iter=500,
+            random_state=seed,
+        ),
+    )
     return model.fit(dialogue_features(dialogues, groups), price_labels(dialogues))
 
 
@@ -73,7 +89,9 @@ def gate_ranked(ranked, probabilities, price_threshold):
 
 def classifier_metrics(truth, probabilities, threshold):
     predicted = probabilities >= threshold
-    tn, fp, fn, tp = (int(value) for value in confusion_matrix(truth, predicted, labels=[False, True]).ravel())
+    tn, fp, fn, tp = (
+        int(value) for value in confusion_matrix(truth, predicted, labels=[False, True]).ravel()
+    )
     return {
         "threshold": float(threshold),
         "roc_auc": float(roc_auc_score(truth, probabilities)),
@@ -103,26 +121,45 @@ def evaluate_classifier(dialogues, ranked, probabilities, config, rank_threshold
     truth = price_labels(dialogues)
     strata = [f"{dialogue.vertical}_{label}" for dialogue, label in zip(dialogues, truth)]
     calibration, holdout = train_test_split(
-        np.arange(len(dialogues)), test_size=config["holdout_fraction"], random_state=seed, stratify=strata,
+        np.arange(len(dialogues)),
+        test_size=config["holdout_fraction"],
+        random_state=seed,
+        stratify=strata,
     )
     calibration_dialogues = [dialogues[i] for i in calibration]
     calibration_ranked = [ranked[i] for i in calibration]
     cal_prob = probabilities[calibration]
 
     price_grid = np.linspace(0.0, 1.0, config["threshold_steps"]).tolist()
-    binary_threshold = max(price_grid, key=lambda threshold: (f1_score(
-        truth[calibration], cal_prob >= threshold, average="macro", zero_division=0,
-    ), threshold))
+    binary_threshold = max(
+        price_grid,
+        key=lambda threshold: (
+            f1_score(
+                truth[calibration],
+                cal_prob >= threshold,
+                average="macro",
+                zero_division=0,
+            ),
+            threshold,
+        ),
+    )
     joint_grid = []
     for price_threshold in price_grid:
         filtered = gate_ranked(calibration_ranked, cal_prob, price_threshold)
         for rank_threshold in rank_thresholds:
-            score = exact_macro_f1(calibration_dialogues, predict(filtered, rank_threshold))["macro_f1"]
+            score = exact_macro_f1(calibration_dialogues, predict(filtered, rank_threshold))[
+                "macro_f1"
+            ]
             joint_grid.append((price_threshold, rank_threshold, score))
-    baseline_grid = [(rank_threshold, score) for price_threshold, rank_threshold, score in joint_grid
-                     if price_threshold == 0.0]
+    baseline_grid = [
+        (rank_threshold, score)
+        for price_threshold, rank_threshold, score in joint_grid
+        if price_threshold == 0.0
+    ]
     base_threshold, base_score = max(baseline_grid, key=lambda point: (point[1], point[0]))
-    price_threshold, rank_threshold, joint_score = max(joint_grid, key=lambda point: (point[2], -point[0], point[1]))
+    price_threshold, rank_threshold, joint_score = max(
+        joint_grid, key=lambda point: (point[2], -point[0], point[1])
+    )
 
     holdout_dialogues = [dialogues[i] for i in holdout]
     with_candidates = [i for i in holdout if ranked[i]]
@@ -130,7 +167,9 @@ def evaluate_classifier(dialogues, ranked, probabilities, config, rank_threshold
     for vertical in VERTICALS:
         indices = [i for i in holdout if dialogues[i].vertical == vertical]
         if len(np.unique(truth[indices])) == 2:
-            binary_by_vertical[vertical] = classifier_metrics(truth[indices], probabilities[indices], binary_threshold)
+            binary_by_vertical[vertical] = classifier_metrics(
+                truth[indices], probabilities[indices], binary_threshold
+            )
 
     baseline_predictions = predict(ranked, base_threshold)
     gated_predictions = predict(gate_ranked(ranked, probabilities, price_threshold), rank_threshold)
@@ -139,8 +178,12 @@ def evaluate_classifier(dialogues, ranked, probabilities, config, rank_threshold
     metrics = {
         "calibration_rows": len(calibration),
         "holdout_rows": len(holdout),
-        "price_classification": classifier_metrics(truth[holdout], probabilities[holdout], binary_threshold),
-        "price_classification_at_0_5": classifier_metrics(truth[holdout], probabilities[holdout], 0.5),
+        "price_classification": classifier_metrics(
+            truth[holdout], probabilities[holdout], binary_threshold
+        ),
+        "price_classification_at_0_5": classifier_metrics(
+            truth[holdout], probabilities[holdout], 0.5
+        ),
         "price_classification_by_vertical": binary_by_vertical,
         "baseline": {
             "rank_threshold": base_threshold,
@@ -158,13 +201,24 @@ def evaluate_classifier(dialogues, ranked, probabilities, config, rank_threshold
     }
     if len(np.unique(truth[with_candidates])) == 2:
         metrics["price_classification_with_candidates"] = classifier_metrics(
-            truth[with_candidates], probabilities[with_candidates], binary_threshold,
+            truth[with_candidates],
+            probabilities[with_candidates],
+            binary_threshold,
         )
     holdout_indices = set(holdout)
     rows = [
-        (dialogue.row_id, dialogue.chat_id, dialogue.vertical, "holdout" if i in holdout_indices else "calibration",
-         dialogue.target, float(probabilities[i]), "PRICE" if probabilities[i] >= binary_threshold else NONE,
-         ranked[i][0].score if ranked[i] else "", baseline_predictions[i], gated_predictions[i])
+        (
+            dialogue.row_id,
+            dialogue.chat_id,
+            dialogue.vertical,
+            "holdout" if i in holdout_indices else "calibration",
+            dialogue.target,
+            float(probabilities[i]),
+            "PRICE" if probabilities[i] >= binary_threshold else NONE,
+            ranked[i][0].score if ranked[i] else "",
+            baseline_predictions[i],
+            gated_predictions[i],
+        )
         for i, dialogue in enumerate(dialogues)
     ]
     return gated_predictions, baseline_grid, joint_grid, rows, metrics

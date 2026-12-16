@@ -42,12 +42,16 @@ def load_dialogues(path: Path, labelled: bool):
                     or not isinstance(message.get("text"), str)
                     for message in payload
                 ):
-                    raise ValueError("payload must be a list of messages with boolean side and string text")
+                    raise ValueError(
+                        "payload must be a list of messages with boolean side and string text"
+                    )
                 target = row["target"] if labelled else None
                 if not row["chat_id"] or row["vertical"] not in VERTICALS or target == "":
                     raise ValueError("invalid chat_id, vertical or target")
                 messages = tuple(Message(message["side"], message["text"]) for message in payload)
-                dialogues.append(Dialogue(row_id, row["chat_id"], row["vertical"], messages, target))
+                dialogues.append(
+                    Dialogue(row_id, row["chat_id"], row["vertical"], messages, target)
+                )
             except (ValueError, TypeError) as error:
                 raise ValueError(f"{path}, data row {row_id}: {error}") from error
     return dialogues
@@ -69,7 +73,9 @@ def write_submission(path: Path, dialogues, predictions):
     for dialogue, prediction in pairs:
         if not prediction or (
             prediction != NONE
-            and not any(not message.side and prediction in message.text for message in dialogue.messages)
+            and not any(
+                not message.side and prediction in message.text for message in dialogue.messages
+            )
         ):
             raise ValueError(f"{dialogue.chat_id}: prediction is not a buyer span")
     path.parent.mkdir(parents=True, exist_ok=True)

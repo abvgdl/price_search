@@ -7,7 +7,13 @@ from zipfile import ZipFile
 
 from avito_price.candidates import extract_candidates
 from avito_price.data import NONE, Dialogue, Message
-from avito_price.encoder_ranker import END, ROLES, START, competitive_examples, encode_dialogue_candidates
+from avito_price.encoder_ranker import (
+    END,
+    ROLES,
+    START,
+    competitive_examples,
+    encode_dialogue_candidates,
+)
 from avito_price.encoder_reranking import archive_checkpoint, ranking_changes, run
 
 
@@ -27,10 +33,16 @@ class TestTokenizer:
 class EncoderRankerTest(unittest.TestCase):
     def test_long_dialogue_keeps_candidate_and_markers(self):
         message = "префикс " * 200 + "12,5к " + "хвост " * 200
-        dialogue = Dialogue(0, "1", "Goods", (Message(True, "сколько"), Message(False, message)), "12,5к")
-        candidates = [candidate for candidate in extract_candidates(dialogue, "extended") if candidate.text == "12,5к"]
+        dialogue = Dialogue(
+            0, "1", "Goods", (Message(True, "сколько"), Message(False, message)), "12,5к"
+        )
+        candidates = [
+            candidate
+            for candidate in extract_candidates(dialogue, "extended")
+            if candidate.text == "12,5к"
+        ]
         tokenizer = TestTokenizer()
-        sequence, = encode_dialogue_candidates(dialogue, candidates, tokenizer, 24)
+        (sequence,) = encode_dialogue_candidates(dialogue, candidates, tokenizer, 24)
         lo = sequence.index(tokenizer.vocab[START])
         hi = sequence.index(tokenizer.vocab[END])
         self.assertEqual(lo + 2, hi)
@@ -43,18 +55,28 @@ class EncoderRankerTest(unittest.TestCase):
         positive = Dialogue(0, "1", "Services", messages, "1000")
         negative = Dialogue(1, "2", "Services", messages, NONE)
         groups = [extract_candidates(row, "extended") for row in (positive, negative)]
-        (dialogue, candidates, labels), = competitive_examples((positive, negative), groups)
+        ((dialogue, candidates, labels),) = competitive_examples((positive, negative), groups)
         self.assertEqual(dialogue, positive)
         self.assertEqual(dict(zip([c.text for c in candidates], labels)), {"1200": 0, "1000": 1})
 
     def test_ranking_comparison_counts_corrections_and_regressions(self):
-        dialogues = [Dialogue(i, str(i), "Services", (Message(False, "1200 и 1000"),), "1000") for i in range(2)]
+        dialogues = [
+            Dialogue(i, str(i), "Services", (Message(False, "1200 и 1000"),), "1000")
+            for i in range(2)
+        ]
         groups = [extract_candidates(row, "extended") for row in dialogues]
         old = [("1200", 0.9), ("1000", 0.8)]
         new = [("1000", 0.9), ("1200", 0.8)]
-        self.assertEqual(ranking_changes(dialogues, groups, old, new)["Services"], {
-            "covered": 2, "baseline_top_exact": 1, "encoder_top_exact": 1, "top_corrected": 1, "top_broken": 1,
-        })
+        self.assertEqual(
+            ranking_changes(dialogues, groups, old, new)["Services"],
+            {
+                "covered": 2,
+                "baseline_top_exact": 1,
+                "encoder_top_exact": 1,
+                "top_corrected": 1,
+                "top_broken": 1,
+            },
+        )
 
     def test_archive_carries_weights_tokenizer_and_decision_metadata(self):
         with TemporaryDirectory() as folder:
@@ -68,9 +90,14 @@ class EncoderRankerTest(unittest.TestCase):
             for name in names:
                 (output / name).write_text("{}", encoding="utf8")
             with ZipFile(archive_checkpoint(output)) as archive:
-                self.assertEqual(set(archive.namelist()), {
-                    *names, "checkpoint/model.safetensors", "checkpoint/tokenizer.json",
-                })
+                self.assertEqual(
+                    set(archive.namelist()),
+                    {
+                        *names,
+                        "checkpoint/model.safetensors",
+                        "checkpoint/tokenizer.json",
+                    },
+                )
                 self.assertEqual(archive.read("checkpoint/model.safetensors"), weights)
 
     def test_pytorch_backend_is_selected_before_loading_transformers(self):
@@ -78,7 +105,11 @@ class EncoderRankerTest(unittest.TestCase):
             self.assertEqual(os.environ["USE_TF"], "0")
             self.assertEqual(os.environ["USE_TORCH"], "1")
 
-        with patch.dict(os.environ, {"USE_TF": "1", "USE_TORCH": "0"}), patch(
-            "avito_price.encoder_reranking.run_evaluation", side_effect=verify_backend,
+        with (
+            patch.dict(os.environ, {"USE_TF": "1", "USE_TORCH": "0"}),
+            patch(
+                "avito_price.encoder_reranking.run_evaluation",
+                side_effect=verify_backend,
+            ),
         ):
             run({"phase": "evaluate"})

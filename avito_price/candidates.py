@@ -18,7 +18,8 @@ NUMBER = r"(?:\d{1,4}(?:[ \u00a0\u202f]\d{3})+(?!\d)|\d+(?:[.,]\d+)*)"
 NUMERIC = re.compile(
     rf"(?<![\w])(?P<base>{NUMBER})"
     rf"(?:(?P<scale>{SPACE}*(?:{UNIT})))?(?:(?P<currency>{SPACE}*(?:{MONEY})))?"
-    r"(?!\d)", re.I
+    r"(?!\d)",
+    re.I,
 )
 RANGE_JOIN = re.compile(r"[ \t]*[-–—−][ \t]*|[ \t]+до[ \t]+", re.I)
 PLACEHOLDER = re.compile(r"<[A-Z_]+(?:-#[0-9]+)?>")
@@ -31,19 +32,46 @@ NEGOTIATION = re.compile(
 
 def make_words():
     groups = {
-        1: "один одна одну одной единичку", 2: "два две двух", 3: "три трех трёх",
-        4: "четыре четырех четырёх", 5: "пять пяти пятёрка пятёрку пятерку", 6: "шесть шести",
-        7: "семь семи", 8: "восемь восьми", 9: "девять девяти",
-        10: "десять десятка десятку", 11: "одиннадцать", 12: "двенадцать", 13: "тринадцать",
-        14: "четырнадцать", 15: "пятнадцать", 16: "шестнадцать",
-        17: "семнадцать", 18: "восемнадцать", 19: "девятнадцать",
-        20: "двадцать", 30: "тридцать", 40: "сорок", 50: "пятьдесят пятьсят полтинник полтос",
-        60: "шестьдесят", 70: "семьдесят", 80: "восемьдесят", 90: "девяносто",
-        100: "сто сотка сотку сотни сотню", 200: "двести двухсот",
-        250: "двестиписят", 300: "триста трёхсот трехсот", 400: "четыреста",
-        500: "пятьсот пятисот", 600: "шестьсот", 700: "семьсот",
-        800: "восемьсот", 900: "девятьсот", 1.5: "полтора полторы",
-        500000: "полмиллиона", 1000000: "лямон лимон мильон милион",
+        1: "один одна одну одной единичку",
+        2: "два две двух",
+        3: "три трех трёх",
+        4: "четыре четырех четырёх",
+        5: "пять пяти пятёрка пятёрку пятерку",
+        6: "шесть шести",
+        7: "семь семи",
+        8: "восемь восьми",
+        9: "девять девяти",
+        10: "десять десятка десятку",
+        11: "одиннадцать",
+        12: "двенадцать",
+        13: "тринадцать",
+        14: "четырнадцать",
+        15: "пятнадцать",
+        16: "шестнадцать",
+        17: "семнадцать",
+        18: "восемнадцать",
+        19: "девятнадцать",
+        20: "двадцать",
+        30: "тридцать",
+        40: "сорок",
+        50: "пятьдесят пятьсят полтинник полтос",
+        60: "шестьдесят",
+        70: "семьдесят",
+        80: "восемьдесят",
+        90: "девяносто",
+        100: "сто сотка сотку сотни сотню",
+        200: "двести двухсот",
+        250: "двестиписят",
+        300: "триста трёхсот трехсот",
+        400: "четыреста",
+        500: "пятьсот пятисот",
+        600: "шестьсот",
+        700: "семьсот",
+        800: "восемьсот",
+        900: "девятьсот",
+        1.5: "полтора полторы",
+        500000: "полмиллиона",
+        1000000: "лямон лимон мильон милион",
     }
     return {word: value for value, spelling in groups.items() for word in spelling.split()}
 
@@ -101,10 +129,10 @@ def word_spans(text):
         start = token.start()
         total, group = 0.0, 0.0
         last = None
-        for match in tokens[offset:offset + 8]:
+        for match in tokens[offset : offset + 8]:
             end = match.end()
             word = match.group().lower()
-            if last is not None and not re.fullmatch(SPACE + "+", text[last.end():match.start()]):
+            if last is not None and not re.fullmatch(SPACE + "+", text[last.end() : match.start()]):
                 break
             factor = WORD_SCALES.get(word)
             value = WORDS.get(word)
@@ -112,7 +140,11 @@ def word_spans(text):
                 total += (group or 1) * factor
                 group = 0.0
             elif value:
-                if last is not None and group and value >= WORDS.get(last.group().lower(), math.inf):
+                if (
+                    last is not None
+                    and group
+                    and value >= WORDS.get(last.group().lower(), math.inf)
+                ):
                     # Conversational forms such as «два пятьсот» and «четыре триста».
                     if group < 10 and 100 <= value < 1000:
                         group *= 1000
@@ -125,7 +157,12 @@ def word_spans(text):
             currency = re.match(rf"{SPACE}*{MONEY}", text[end:], re.I)
             if currency:
                 yield start, end + currency.end(), total + group, "words"
-            if total or last is not None or group >= 100 or BARE_WORD_ZONES.search(text[max(0, start - 30):start]):
+            if (
+                total
+                or last is not None
+                or group >= 100
+                or BARE_WORD_ZONES.search(text[max(0, start - 30) : start])
+            ):
                 yield start, end, total + group, "words"
             last = match
 
@@ -148,14 +185,14 @@ def numeric_spans(text):
             yield start, scale_end, value, "numeric"
 
         for variant_end in {end, scale_end} - {-1, base_end}:
-            if text[variant_end:variant_end + 1] == ".":
+            if text[variant_end : variant_end + 1] == ".":
                 suffix = text[base_end:variant_end].strip().lower()
                 if suffix in {"т", "р", "т.р", "т. р", "тыс", "тр", "руб", "млн", "мл"}:
                     yield start, variant_end + 1, value, "numeric"
 
         if previous is not None:
             prior_match, prior_value, prior_scale = previous
-            gap = text[prior_match.end():start]
+            gap = text[prior_match.end() : start]
             if RANGE_JOIN.fullmatch(gap):
                 lower = prior_value
                 right = value
@@ -171,9 +208,16 @@ def numeric_spans(text):
                 yield start, end, right, "range_endpoint"
                 if lower is not None and upper == lower and lower != right:
                     yield prior_match.start(), prior_match.end(), lower, "range_endpoint"
-            elif prior_scale >= 1000 and scale == 1 and prior_value is not None and value is not None:
+            elif (
+                prior_scale >= 1000 and scale == 1 and prior_value is not None and value is not None
+            ):
                 if 0 < value < 1000 and re.fullmatch(SPACE + "+", gap):
-                    yield prior_match.start(), end, prior_value + value * (prior_scale / 1000), "numeric"
+                    yield (
+                        prior_match.start(),
+                        end,
+                        prior_value + value * (prior_scale / 1000),
+                        "numeric",
+                    )
         previous = match, value, scale
 
 
@@ -192,7 +236,14 @@ def extract_candidates(dialogue, mode):
         unique = {}
         for start, end, value, kind in spans:
             unique[start, end] = Candidate(
-                dialogue.row_id, dialogue.chat_id, message_index, start, end, text[start:end], value, kind
+                dialogue.row_id,
+                dialogue.chat_id,
+                message_index,
+                start,
+                end,
+                text[start:end],
+                value,
+                kind,
             )
         candidates.extend(unique[span] for span in sorted(unique))
     return candidates
@@ -203,7 +254,9 @@ def generate(dialogues, mode):
 
 
 def covered(dialogue, candidates):
-    return dialogue.target not in (None, NONE) and any(item.text == dialogue.target for item in candidates)
+    return dialogue.target not in (None, NONE) and any(
+        item.text == dialogue.target for item in candidates
+    )
 
 
 def coverage(dialogues, groups):
@@ -217,8 +270,11 @@ def coverage(dialogues, groups):
             counts[3] += covered(dialogue, candidates)
     return {
         name: {
-            "dialogues": count, "candidates": candidates, "price_dialogues": price,
-            "covered": hits, "exact_coverage": ratio(hits, price),
+            "dialogues": count,
+            "candidates": candidates,
+            "price_dialogues": price,
+            "covered": hits,
+            "exact_coverage": ratio(hits, price),
             "mean_candidates": ratio(candidates, count),
         }
         for name, (count, candidates, price, hits) in partitions.items()
@@ -245,13 +301,27 @@ def load_candidates(path, dialogues):
             if not 0 <= row_id < len(dialogues):
                 raise ValueError(f"{path}: unexpected row_id {row_id}")
             dialogue = dialogues[row_id]
-            if row["chat_id"] != dialogue.chat_id or not 0 <= message_index < len(dialogue.messages):
+            if row["chat_id"] != dialogue.chat_id or not 0 <= message_index < len(
+                dialogue.messages
+            ):
                 raise ValueError(f"{path}: candidate does not belong to row {row_id}")
             message = dialogue.messages[message_index]
-            if message.side or not 0 <= start < end <= len(message.text) or message.text[start:end] != row["text"]:
+            if (
+                message.side
+                or not 0 <= start < end <= len(message.text)
+                or message.text[start:end] != row["text"]
+            ):
                 raise ValueError(f"{path}: invalid buyer span on row {row_id}")
-            groups[row_id].append(Candidate(
-                row_id, dialogue.chat_id, message_index, start, end, row["text"],
-                float(row["value"]) if row["value"] else None, row["kind"],
-            ))
+            groups[row_id].append(
+                Candidate(
+                    row_id,
+                    dialogue.chat_id,
+                    message_index,
+                    start,
+                    end,
+                    row["text"],
+                    float(row["value"]) if row["value"] else None,
+                    row["kind"],
+                )
+            )
     return groups

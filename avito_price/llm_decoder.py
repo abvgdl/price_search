@@ -13,8 +13,16 @@ from .candidates import generate
 from .data import load_dialogues, write_submission
 from .decoder_backend import CudaDecoder
 from .decoder_data import (
-    check_identities, coverage, read_json, read_jsonl, record, resume_response_cache, sha256, span,
-    write_json, write_jsonl,
+    check_identities,
+    coverage,
+    read_json,
+    read_jsonl,
+    record,
+    resume_response_cache,
+    sha256,
+    span,
+    write_json,
+    write_jsonl,
 )
 from .decoder_metrics import cascade_answers, choose_cascade, compare, score_margin
 from .decoder_prepare import fit_fold, freeze_control
@@ -24,7 +32,9 @@ from .ranking import rank
 
 
 def git_sha(override):
-    result = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    )
     return override or (result.stdout.strip() if result.returncode == 0 else None)
 
 
@@ -46,10 +56,17 @@ def locked_inputs(config, root, split):
     demos = read_json(fold / "demos.json")
     if split == "smoke":
         eligible = [(d, row) for d, row in zip(dialogues, rows) if row["emit"]]
-        longest = sorted(eligible, key=lambda pair: sum(len(m.text) for m in pair[0].messages), reverse=True)
-        dialogues, rows = map(list, zip(*longest[:config["smoke_rows"]]))
-    lock = {"rows_sha256": sha256(rank_file), "demos_sha256": sha256(fold / "demos.json"), "split": split,
-            "k": evidence["k"], "ids": [row["row_id"] for row in rows]}
+        longest = sorted(
+            eligible, key=lambda pair: sum(len(m.text) for m in pair[0].messages), reverse=True
+        )
+        dialogues, rows = map(list, zip(*longest[: config["smoke_rows"]]))
+    lock = {
+        "rows_sha256": sha256(rank_file),
+        "demos_sha256": sha256(fold / "demos.json"),
+        "split": split,
+        "k": evidence["k"],
+        "ids": [row["row_id"] for row in rows],
+    }
     return dialogues, rows, demos, lock
 
 
@@ -67,8 +84,16 @@ def decode_mode(decoder, dialogues, rows, demos, lock, mode, output, cascade=Non
 
     output.mkdir(parents=True, exist_ok=True)
     k = lock["k"]
-    signature = {**lock, "mode": mode, "task": TASK, "format": FORMAT[mode], "model": decoder.settings,
-                 "thinking": False, "do_sample": False, "cascade": cascade}
+    signature = {
+        **lock,
+        "mode": mode,
+        "task": TASK,
+        "format": FORMAT[mode],
+        "model": decoder.settings,
+        "thinking": False,
+        "do_sample": False,
+        "cascade": cascade,
+    }
     lockfile = output / "config.json"
     cache = output / "responses.jsonl"
     outputs = []
@@ -78,7 +103,9 @@ def decode_mode(decoder, dialogues, rows, demos, lock, mode, output, cascade=Non
         except BlockingIOError as error:
             raise RuntimeError(f"Another decoder is writing to {cache}") from error
         if lockfile.exists() and read_json(lockfile) != signature:
-            raise ValueError("Use a different output directory for changed prompts, candidates or model settings")
+            raise ValueError(
+                "Use a different output directory for changed prompts, candidates or model settings"
+            )
         write_json(lockfile, signature)
         records = resume_response_cache(stream)
         prior = {item["row_id"]: item for item in records}
@@ -86,8 +113,11 @@ def decode_mode(decoder, dialogues, rows, demos, lock, mode, output, cascade=Non
             raise ValueError(f"Repeated or unknown row IDs in {cache}")
         requested = {row["row_id"] for row in rows if should_decode(row, k, cascade)}
         cached_requests = len(requested & prior.keys())
-        print(f"{mode}: {len(prior)}/{len(rows)} cached rows, "
-              f"{cached_requests}/{len(requested)} decoder requests already saved", flush=True)
+        print(
+            f"{mode}: {len(prior)}/{len(rows)} cached rows, "
+            f"{cached_requests}/{len(requested)} decoder requests already saved",
+            flush=True,
+        )
         new_requests = 0
         started = last_report = perf_counter()
         for dialogue, row in zip(dialogues, rows):
@@ -95,16 +125,27 @@ def decode_mode(decoder, dialogues, rows, demos, lock, mode, output, cascade=Non
                 outputs.append(prior[dialogue.row_id])
                 continue
             choices = row["candidates"][:k]
-            item = {"row_id": dialogue.row_id, "prediction": row["baseline"], "status": "gated_none"}
+            item = {
+                "row_id": dialogue.row_id,
+                "prediction": row["baseline"],
+                "status": "gated_none",
+            }
             called = dialogue.row_id in requested
             if called:
                 prompt = build_prompt(dialogue, choices, demos, mode)
                 generated = decoder.generate(prompt)
                 item.update({**generated, **decoder.memory(), "prompt": prompt})
                 if generated["status"] == "generated":
-                    selected = parse_response(generated["response"], mode, len(choices), len(dialogue.messages))
-                    item.update({"status": "invalid" if selected is None else "ok", "id": selected,
-                                 "prediction": exact_choice(row, selected)})
+                    selected = parse_response(
+                        generated["response"], mode, len(choices), len(dialogue.messages)
+                    )
+                    item.update(
+                        {
+                            "status": "invalid" if selected is None else "ok",
+                            "id": selected,
+                            "prediction": exact_choice(row, selected),
+                        }
+                    )
             elif row["emit"]:
                 item["status"] = "cascade_bypass"
             stream.write((json.dumps(item, ensure_ascii=False) + "\n").encode("utf-8"))
@@ -129,9 +170,14 @@ def evaluate(config, root, split):
     dialogues, rows, demos, data_lock = locked_inputs(config, root, split)
     chosen = read_json(root / "selection.json") if split == "val" else None
     settings = chosen["model"] if chosen else config["decoder"]
-    if chosen and any(chosen["fingerprints"][key] != sha256(root / file) for key, file in (
-        ("fold", "fold/metrics.json"), ("pilot", "fold/pilot_rankings.jsonl"), ("demos", "fold/demos.json"),
-    )):
+    if chosen and any(
+        chosen["fingerprints"][key] != sha256(root / file)
+        for key, file in (
+            ("fold", "fold/metrics.json"),
+            ("pilot", "fold/pilot_rankings.jsonl"),
+            ("demos", "fold/demos.json"),
+        )
+    ):
         raise ValueError("The pilot was modified after model selection")
     folder = root / split / settings["name"]
     print(f"{split}: loading {settings['model']} for {len(rows)} rows", flush=True)
@@ -143,15 +189,23 @@ def evaluate(config, root, split):
         answers = decode_mode(decoder, dialogues, rows, demos, data_lock, mode, folder / mode)
         modes[mode] = answers
         print(f"{split}/{mode}: computing metrics and bootstrap interval", flush=True)
-        report = compare(dialogues, rows, answers, data_lock["k"], config["bootstrap_replicates"], config["seed"])
+        report = compare(
+            dialogues, rows, answers, data_lock["k"], config["bootstrap_replicates"], config["seed"]
+        )
         report["decoding_seconds"] = sum(item.get("seconds", 0) for item in answers)
         for key, peak in decoder.memory().items():
             report[key] = max([peak, *(item.get(key, 0) for item in answers)])
         results[mode] = report
     if split == "pilot":
         for mode, answers in modes.items():
-            results[mode]["cascade"] = choose_cascade(dialogues, rows, answers, data_lock["k"],
-                                                      config["cascade_margins"], config["cascade_tolerance"])
+            results[mode]["cascade"] = choose_cascade(
+                dialogues,
+                rows,
+                answers,
+                data_lock["k"],
+                config["cascade_margins"],
+                config["cascade_tolerance"],
+            )
     selection = None
     if split == "val":
         evaluated = []
@@ -161,20 +215,49 @@ def evaluate(config, root, split):
             if rule is not None and results[mode]["delta"] > 0:
                 filtered = cascade_answers(rows, modes[mode], data_lock["k"], rule["threshold"])
                 results[mode]["cascade"] = {
-                    **compare(dialogues, rows, filtered, data_lock["k"], config["bootstrap_replicates"], config["seed"]),
-                    "threshold": rule["threshold"], "simulated_seconds": sum(a.get("seconds", 0) for a in filtered),
+                    **compare(
+                        dialogues,
+                        rows,
+                        filtered,
+                        data_lock["k"],
+                        config["bootstrap_replicates"],
+                        config["seed"],
+                    ),
+                    "threshold": rule["threshold"],
+                    "simulated_seconds": sum(a.get("seconds", 0) for a in filtered),
                 }
                 evaluated.append((mode, rule["threshold"], results[mode]["cascade"]))
-        winner, threshold, metrics = max(evaluated, key=lambda item: (
-            item[2]["decoder"]["macro_f1"], -item[2]["counts"]["overall"]["calls"],
-        ))
-        selection = {"mode": winner, "delta": metrics["delta"], "model": settings, "k": data_lock["k"],
-                     "selection_sha256": sha256(root / "selection.json"), "cascade": threshold}
+        winner, threshold, metrics = max(
+            evaluated,
+            key=lambda item: (
+                item[2]["decoder"]["macro_f1"],
+                -item[2]["counts"]["overall"]["calls"],
+            ),
+        )
+        selection = {
+            "mode": winner,
+            "delta": metrics["delta"],
+            "model": settings,
+            "k": data_lock["k"],
+            "selection_sha256": sha256(root / "selection.json"),
+            "cascade": threshold,
+        }
     path = folder / "metrics.json"
-    write_json(path, {"model": settings, "lock": data_lock, "inference": decoder.metadata(), "modes": results,
-                      "coverage": coverage(rows, data_lock["k"]), "git_sha": git_sha(config["provenance_git_sha"])})
+    write_json(
+        path,
+        {
+            "model": settings,
+            "lock": data_lock,
+            "inference": decoder.metadata(),
+            "modes": results,
+            "coverage": coverage(rows, data_lock["k"]),
+            "git_sha": git_sha(config["provenance_git_sha"]),
+        },
+    )
     if selection is not None:
-        write_json(root / "validation_selection.json", {**selection, "metrics_sha256": sha256(path)})
+        write_json(
+            root / "validation_selection.json", {**selection, "metrics_sha256": sha256(path)}
+        )
     print(f"{split}: saved metrics to {path}", flush=True)
     return {mode: report["decoder"]["macro_f1"] for mode, report in results.items()}
 
@@ -183,15 +266,24 @@ def select_model(root):
     reports = [read_json(root / "pilot" / name / "metrics.json") for name in ("qwen", "tlite")]
     if reports[0]["lock"] != reports[1]["lock"]:
         raise ValueError("Both decoders must have the same pilot and shortlist")
-    model, mode = max(((report, mode) for report in reports for mode in MODES), key=lambda item: (
-        item[0]["modes"][item[1]]["decoder"]["macro_f1"],
-        -item[0]["modes"][item[1]]["counts"]["overall"]["invalid_rate"],
-    ))
-    lock = {"model": model["model"], "pilot_mode": mode, "k": model["lock"]["k"],
-            "cascade": {name: result["cascade"] for name, result in model["modes"].items()}, "fingerprints": {
-                "fold": sha256(root / "fold" / "metrics.json"), "pilot": sha256(root / "fold" / "pilot_rankings.jsonl"),
-                "demos": sha256(root / "fold" / "demos.json"),
-            }}
+    model, mode = max(
+        ((report, mode) for report in reports for mode in MODES),
+        key=lambda item: (
+            item[0]["modes"][item[1]]["decoder"]["macro_f1"],
+            -item[0]["modes"][item[1]]["counts"]["overall"]["invalid_rate"],
+        ),
+    )
+    lock = {
+        "model": model["model"],
+        "pilot_mode": mode,
+        "k": model["lock"]["k"],
+        "cascade": {name: result["cascade"] for name, result in model["modes"].items()},
+        "fingerprints": {
+            "fold": sha256(root / "fold" / "metrics.json"),
+            "pilot": sha256(root / "fold" / "pilot_rankings.jsonl"),
+            "demos": sha256(root / "fold" / "demos.json"),
+        },
+    }
     path = root / "selection.json"
     if path.exists() and read_json(path) != lock:
         raise ValueError("Model selection is already locked for this experiment")
@@ -202,28 +294,39 @@ def select_model(root):
 def submit(config, root):
     chosen = read_json(root / "validation_selection.json")
     val_metrics = root / "val" / chosen["model"]["name"] / "metrics.json"
-    if (chosen["delta"] <= 0 or chosen["selection_sha256"] != sha256(root / "selection.json")
-            or chosen["metrics_sha256"] != sha256(val_metrics)):
+    if (
+        chosen["delta"] <= 0
+        or chosen["selection_sha256"] != sha256(root / "selection.json")
+        or chosen["metrics_sha256"] != sha256(val_metrics)
+    ):
         raise ValueError("Submission requires a locked decoder that improved on validation")
     paths = config["reference"]
     checkpoint_dir = Path(paths["e5_checkpoint"])
     gate_path = Path(paths["test_gate"])
     gate_meta = read_json(paths["test_gate_manifest"])
     if not (checkpoint_dir / "model.safetensors").is_file() or not gate_path.is_file():
-        raise FileNotFoundError("Supply the original E5 checkpoint and verified CatBoost test decisions")
+        raise FileNotFoundError(
+            "Supply the original E5 checkpoint and verified CatBoost test decisions"
+        )
     control = read_json(root / "control" / "metrics.json")
     test_path = Path(config["data"]["test"])
-    if gate_meta != {"baseline_source_sha": control["baseline_source_sha"], "test_sha256": sha256(test_path),
-                     "gate_sha256": sha256(gate_path), "threshold": control["thresholds"]["catboost"]}:
+    if gate_meta != {
+        "baseline_source_sha": control["baseline_source_sha"],
+        "test_sha256": sha256(test_path),
+        "gate_sha256": sha256(gate_path),
+        "threshold": control["thresholds"]["catboost"],
+    }:
         raise ValueError("The CatBoost test decision manifest does not match the frozen gate")
 
-    from transformers import AutoModelForSequenceClassification
     import torch
+    from transformers import AutoModelForSequenceClassification
 
     settings = config["encoder"]
     device = select_device(settings)
     tokenizer = load_tokenizer(checkpoint_dir, None)
-    model = AutoModelForSequenceClassification.from_pretrained(checkpoint_dir, use_safetensors=True).to(device)
+    model = AutoModelForSequenceClassification.from_pretrained(
+        checkpoint_dir, use_safetensors=True
+    ).to(device)
     with ZipFile(paths["presence"]) as archive:
         generator = yaml.safe_load(archive.read("eval_oof/config.yaml"))["generator"]["mode"]
     val = load_dialogues(Path(config["data"]["val"]), labelled=True)
@@ -232,10 +335,12 @@ def submit(config, root):
     groups = generate(val, generator)
     replay = rank(groups, score_ranker(model, tokenizer, val, groups, settings, device))
     for row, original, current in zip(val, frozen, replay):
-        if [span(c) for c in original["candidates"]][:chosen["k"]] != [
-            span(asdict(c.candidate)) for c in current[:chosen["k"]]
+        if [span(c) for c in original["candidates"]][: chosen["k"]] != [
+            span(asdict(c.candidate)) for c in current[: chosen["k"]]
         ]:
-            raise ValueError(f"The supplied checkpoint did not reproduce E5 candidate order for row {row.row_id}")
+            raise ValueError(
+                f"The supplied checkpoint did not reproduce E5 candidate order for row {row.row_id}"
+            )
     dialogues = load_dialogues(test_path, labelled=False)
     with gate_path.open(encoding="utf-8", newline="") as stream:
         gates = list(csv.DictReader(stream))
@@ -248,8 +353,14 @@ def submit(config, root):
         value = float(scores["decision_score"]) if scores["decision_score"] else None
         if value is not None and not math.isfinite(value):
             raise ValueError("The gate has a nonfinite decision score")
-        rows.append(record(dialogue, [{**asdict(c.candidate), "score": c.score} for c in group],
-                           value is not None and value >= gate_meta["threshold"], value))
+        rows.append(
+            record(
+                dialogue,
+                [{**asdict(c.candidate), "score": c.score} for c in group],
+                value is not None and value >= gate_meta["threshold"],
+                value,
+            )
+        )
     del model
     torch.cuda.empty_cache()
     folder = root / "submission"
@@ -257,9 +368,21 @@ def submit(config, root):
     write_jsonl(folder / "rankings.jsonl", rows)
     demos = read_json(root / "fold" / "demos.json")
     decoder = CudaDecoder(chosen["model"])
-    lock = {"k": chosen["k"], "rows_sha256": sha256(folder / "rankings.jsonl"),
-            "demos_sha256": sha256(root / "fold" / "demos.json")}
-    results = decode_mode(decoder, dialogues, rows, demos, lock, chosen["mode"], folder / chosen["mode"], chosen["cascade"])
+    lock = {
+        "k": chosen["k"],
+        "rows_sha256": sha256(folder / "rankings.jsonl"),
+        "demos_sha256": sha256(root / "fold" / "demos.json"),
+    }
+    results = decode_mode(
+        decoder,
+        dialogues,
+        rows,
+        demos,
+        lock,
+        chosen["mode"],
+        folder / chosen["mode"],
+        chosen["cascade"],
+    )
     write_submission(folder / "answer.csv", dialogues, [row["prediction"] for row in results])
     return str(folder / "answer.csv")
 

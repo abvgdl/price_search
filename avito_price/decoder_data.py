@@ -54,15 +54,24 @@ def resume_response_cache(stream):
             item = json.loads(line)
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
             if line.endswith(b"\n"):
-                raise ValueError(f"Invalid complete record in {stream.name}, line {len(records) + 1}") from error
+                raise ValueError(
+                    f"Invalid complete record in {stream.name}, line {len(records) + 1}"
+                ) from error
             path = Path(stream.name)
-            with NamedTemporaryFile(dir=path.parent, prefix=path.name + ".incomplete-", delete=False) as backup:
+            with NamedTemporaryFile(
+                dir=path.parent, prefix=path.name + ".incomplete-", delete=False
+            ) as backup:
                 backup.write(line)
             stream.truncate(offset)
-            print(f"Resuming {path}: kept {len(records)} records, saved incomplete tail in {backup.name}", flush=True)
+            print(
+                f"Resuming {path}: kept {len(records)} records, saved incomplete tail in {backup.name}",
+                flush=True,
+            )
             break
         if not isinstance(item, dict) or type(item.get("row_id")) is not int:
-            raise ValueError(f"Unexpected response record in {stream.name}, line {len(records) + 1}")
+            raise ValueError(
+                f"Unexpected response record in {stream.name}, line {len(records) + 1}"
+            )
         records.append(item)
         if not line.endswith(b"\n"):
             stream.write(b"\n")
@@ -96,7 +105,9 @@ def check_identities(dialogues, rows):
     if len(dialogues) != len(rows):
         raise ValueError("The candidate file does not cover the expected rows")
     for dialogue, row in zip(dialogues, rows):
-        if identity(dialogue) != tuple(row[key] for key in ("row_id", "chat_id", "vertical", "target")):
+        if identity(dialogue) != tuple(
+            row[key] for key in ("row_id", "chat_id", "vertical", "target")
+        ):
             raise ValueError(f"Candidate row {dialogue.row_id} belongs to a different dialogue")
 
 
@@ -106,7 +117,11 @@ def check_ranking(dialogue, candidates):
         if not (0 <= index < len(dialogue.messages)):
             raise ValueError(f"Invalid source message in row {dialogue.row_id}")
         message = dialogue.messages[index]
-        if message.side or not (0 <= start < end <= len(message.text)) or message.text[start:end] != text:
+        if (
+            message.side
+            or not (0 <= start < end <= len(message.text))
+            or message.text[start:end] != text
+        ):
             raise ValueError(f"Row {dialogue.row_id}: candidate is not the literal buyer span")
         if not math.isfinite(candidate["score"]):
             raise ValueError(f"Row {dialogue.row_id}: nonfinite score")
@@ -119,8 +134,13 @@ def record(dialogue, candidates, emit, gate_score):
     if emit and not candidates:
         raise ValueError("The gate cannot emit a price without any candidate")
     return {
-        "row_id": dialogue.row_id, "chat_id": dialogue.chat_id, "vertical": dialogue.vertical,
-        "target": dialogue.target, "candidates": candidates, "emit": emit, "gate_score": gate_score,
+        "row_id": dialogue.row_id,
+        "chat_id": dialogue.chat_id,
+        "vertical": dialogue.vertical,
+        "target": dialogue.target,
+        "candidates": candidates,
+        "emit": emit,
+        "gate_score": gate_score,
         "baseline": candidates[0]["text"] if emit else NONE,
     }
 
@@ -132,7 +152,10 @@ def replay_val(path, report_path):
         artifacts = {name: report.read(members[name]) for name in names}
     metadata = json.loads(artifacts["metrics.json"])
     cutoffs = json.loads(artifacts["thresholds.json"])
-    if sha256(path) != metadata["data_sha256"]["val"] or metadata["checkpoint_revision"] != E5_REVISION:
+    if (
+        sha256(path) != metadata["data_sha256"]["val"]
+        or metadata["checkpoint_revision"] != E5_REVISION
+    ):
         raise ValueError("Use the original E5 report and its validation data")
     dialogues = load_dialogues(Path(path), labelled=True)
     ranked = [json.loads(line) for line in artifacts["val_rankings.jsonl"].splitlines()]
@@ -157,26 +180,41 @@ def replay_val(path, report_path):
 
 
 def coverage(rows, k):
-    groups = {name: Counter(targets=0, full=0, top_k=0, gated_misses=0, gated_wrong_top=0)
-              for name in (*VERTICALS, "overall")}
+    groups = {
+        name: Counter(targets=0, full=0, top_k=0, gated_misses=0, gated_wrong_top=0)
+        for name in (*VERTICALS, "overall")
+    }
     for row in rows:
         target = row["target"]
         if target in (NONE, None):
             continue
         choices = [item["text"] for item in row["candidates"]]
         for name in (row["vertical"], "overall"):
-            groups[name].update(targets=1, full=target in choices, top_k=target in choices[:k],
-                                gated_misses=row["emit"] and target not in choices,
-                                gated_wrong_top=row["emit"] and target in choices and target != choices[0])
-    return {name: {**counts, "full_recall": ratio(counts["full"], counts["targets"]),
-                   "top_k_recall": ratio(counts["top_k"], counts["targets"])} for name, counts in groups.items()}
+            groups[name].update(
+                targets=1,
+                full=target in choices,
+                top_k=target in choices[:k],
+                gated_misses=row["emit"] and target not in choices,
+                gated_wrong_top=row["emit"] and target in choices and target != choices[0],
+            )
+    return {
+        name: {
+            **counts,
+            "full_recall": ratio(counts["full"], counts["targets"]),
+            "top_k_recall": ratio(counts["top_k"], counts["targets"]),
+        }
+        for name, counts in groups.items()
+    }
 
 
 def choose_k(rows, initial, max_loss):
     max_candidates = max((len(row["candidates"]) for row in rows), default=0)
     for size in range(initial, max(initial, max_candidates) + 1):
         details = coverage(rows, size)
-        if all(ratio(group["full"] - group["top_k"], group["targets"]) <= max_loss for group in details.values()):
+        if all(
+            ratio(group["full"] - group["top_k"], group["targets"]) <= max_loss
+            for group in details.values()
+        ):
             return size, details
     raise ValueError("Could not find a shortlist size within the coverage budget")
 
@@ -200,8 +238,11 @@ def fold_manifest(train_path, reference_path, fold, per_vertical, seed, demo_ids
         raise ValueError("The requested pilot fold is empty")
     heldout_chats = {d.chat_id for d in heldout}
     heldout_texts = {(d.vertical, d.messages) for d in heldout}
-    training = [d.row_id for d in train if d.chat_id not in heldout_chats and
-                (d.vertical, d.messages) not in heldout_texts]
+    training = [
+        d.row_id
+        for d in train
+        if d.chat_id not in heldout_chats and (d.vertical, d.messages) not in heldout_texts
+    ]
     if len(set(demo_ids)) != len(demo_ids) or not set(demo_ids).issubset(training):
         raise ValueError("Each demonstration must come from outside the held-out fold")
     rng = random.Random(seed)
@@ -213,15 +254,32 @@ def fold_manifest(train_path, reference_path, fold, per_vertical, seed, demo_ids
         rejected = [d.row_id for d in cohort if not gate(oof[d.row_id])[0]]
         pilot.extend(rng.sample(accepted, per_vertical // 2))
         pilot.extend(rng.sample(rejected, per_vertical - per_vertical // 2))
-    return {"data_sha256": metadata["data_sha256"], "fold": fold, "seed": seed, "fit": training,
-            "heldout": [d.row_id for d in heldout], "pilot": sorted(pilot), "demo_ids": demo_ids}
+    return {
+        "data_sha256": metadata["data_sha256"],
+        "fold": fold,
+        "seed": seed,
+        "fit": training,
+        "heldout": [d.row_id for d in heldout],
+        "pilot": sorted(pilot),
+        "demo_ids": demo_ids,
+    }
 
 
 def gate(row, threshold=0.105):
-    score = float(row["catboost_score"]) * float(row["dialogue_probability"]) if row["top_candidate"] else None
+    score = (
+        float(row["catboost_score"]) * float(row["dialogue_probability"])
+        if row["top_candidate"]
+        else None
+    )
     return score is not None and score >= threshold, score
 
 
 def from_ranked(dialogues, ranked, scores):
-    return [record(dialogue, [{**asdict(item.candidate), "score": item.score} for item in group], *gate(row))
-            for dialogue, group, row in zip(dialogues, ranked, scores)]
+    return [
+        record(
+            dialogue,
+            [{**asdict(item.candidate), "score": item.score} for item in group],
+            *gate(row),
+        )
+        for dialogue, group, row in zip(dialogues, ranked, scores)
+    ]

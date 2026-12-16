@@ -17,13 +17,21 @@ class EncoderDiagnosticsTest(unittest.TestCase):
         scores = []
         for dialogue, group, probability in zip(dialogues, groups, (0.9, 0.1, 0.9, 0.1)):
             top = group[0]
-            scores.append({
-                "row_id": dialogue.row_id, "chat_id": dialogue.chat_id, "vertical": dialogue.vertical,
-                "target": dialogue.target, "top_candidate": top.text, "catboost_score": "0.8",
-                "candidate_message": str(top.message_index), "candidate_start": str(top.start),
-                "candidate_end": str(top.end), "dialogue_probability": str(probability),
-                "dialogue_presence": top.text if probability > 0.5 else NONE,
-            })
+            scores.append(
+                {
+                    "row_id": dialogue.row_id,
+                    "chat_id": dialogue.chat_id,
+                    "vertical": dialogue.vertical,
+                    "target": dialogue.target,
+                    "top_candidate": top.text,
+                    "catboost_score": "0.8",
+                    "candidate_message": str(top.message_index),
+                    "candidate_start": str(top.start),
+                    "candidate_end": str(top.end),
+                    "dialogue_probability": str(probability),
+                    "dialogue_presence": top.text if probability > 0.5 else NONE,
+                }
+            )
         result, _ = diagnose_split(dialogues, groups, scores, 0.2)
         services = result["diagnostic"]["Services"]
         self.assertEqual(services["search_misses"], 1)

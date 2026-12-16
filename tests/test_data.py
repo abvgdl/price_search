@@ -18,7 +18,9 @@ class DataTest(unittest.TestCase):
             dialogues = load_dialogues(source, labelled=False)
             write_submission(answer, dialogues, ["12,5к"])
             with answer.open(newline="", encoding="utf-8") as stream:
-                self.assertEqual(list(csv.reader(stream)), [["chat_id", "target_price"], ["0007", "12,5к"]])
+                self.assertEqual(
+                    list(csv.reader(stream)), [["chat_id", "target_price"], ["0007", "12,5к"]]
+                )
             with self.assertRaises(ValueError):
                 write_submission(answer, dialogues, ["12500"])
 

@@ -1,4 +1,5 @@
 """Bundle project sources into a JupyterLab notebook. Private data stay separate."""
+
 import hashlib
 import json
 import sys
@@ -8,14 +9,19 @@ cells = []
 
 
 def add(source, markdown=False):
-    cell = dict(cell_type='markdown' if markdown else 'code', metadata={}, source=source.strip().splitlines(True))
+    cell = dict(
+        cell_type="markdown" if markdown else "code",
+        metadata={},
+        source=source.strip().splitlines(True),
+    )
     if not markdown:
-        compile(source, 'cell', 'exec')
+        compile(source, "cell", "exec")
         cell.update(outputs=[], execution_count=None)
     cells.append(cell)
 
 
-add('''# Этап 4 · Решение о выдаче цены на A100
+add(
+    """# Этап 4 · Решение о выдаче цены на A100
 Положите stage4_inputs.zip рядом с ноутбуком или в persistent_volume. Нажмите Run All.
 Нужны доступ к PyPI и Hugging Face при первом запуске и подключённый постоянный диск.
 Если сессия прервалась, снова выполните Run All. Одновременно запускайте только одну копию.
@@ -24,12 +30,15 @@ add('''# Этап 4 · Решение о выдаче цены на A100
 
 Сравниваем этап 3, общий порог, D (пороги по вертикалям), C (CatBoost),
 A (E5 на диалоге) и B (E5 с отмеченной суммой). Для выбора порогов зарезервирован fold 0.
-Валидация исследовательская. Тестовые данные не используются.''', True)
-files = ['__init__', 'candidates', 'data', 'metrics', 'encoder_ranker', 'stage4_store', 'stage4']
-sources = {f'avito_price/{n}.py': Path(f'avito_price/{n}.py').read_text() for n in files}
+Валидация исследовательская. Тестовые данные не используются.""",
+    True,
+)
+files = ["__init__", "candidates", "data", "metrics", "encoder_ranker", "stage4_store", "stage4"]
+sources = {f"avito_price/{n}.py": Path(f"avito_price/{n}.py").read_text() for n in files}
 sha = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
 code_hash = hashlib.sha256(json.dumps(sources).encode()).hexdigest()
-add('''from pathlib import Path
+add(
+    """from pathlib import Path
 import os, sys, shutil, hashlib, zipfile, subprocess, json, time, tempfile, fcntl
 RUN = 'stage4_v1'
 VOLUME = None  # при необходимости укажите существующий путь вручную
@@ -69,8 +78,13 @@ with zipfile.ZipFile(archive) as z:
     for name in ['train.csv','val.csv','scores.json']:
         (root/name).write_bytes(z.read(name))
 print('Данные проверены')
-''' % (sha,code_hash))
-add('SOURCES = '+repr(sources)+'''
+"""
+    % (sha, code_hash)
+)
+add(
+    "SOURCES = "
+    + repr(sources)
+    + """
 # Исключаем необязательные аудио- и видеомодули системной conda.
 SOURCES['launch.py'] = 'import transformers.utils.import_utils as u; u._torchvision_available = u._librosa_available = u._torchaudio_available = False; import runpy; runpy.run_module("avito_price.stage4", run_name="__main__")'
 code = root/'source'
@@ -78,8 +92,9 @@ for name, text in SOURCES.items():
     path = code/name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
-''')
-add(r'''env = dict(os.environ, USE_TF='0', USE_FLAX='0', USE_TORCH='1', TOKENIZERS_PARALLELISM='false',
+"""
+)
+add(r"""env = dict(os.environ, USE_TF='0', USE_FLAX='0', USE_TORCH='1', TOKENIZERS_PARALLELISM='false',
            HF_HOME=str(volume/'runs/stage4/hf_cache'), HF_HUB_DISABLE_XET='1', PYTHONNOUSERSITE='1',
            HF_HUB_DOWNLOAD_TIMEOUT='120', OMP_NUM_THREADS='4', PYTHONUNBUFFERED='1')
 deps = root / ('deps-' + sys.implementation.cache_tag)
@@ -112,12 +127,12 @@ if not (root/'results/complete.json').exists():
                 'catboost==1.2.8','matplotlib==3.9.4','plotly==5.24.1'],'setup')
         (deps/'.ok').touch()
     logged(['-c','import torch, transformers, catboost; import transformers.utils.import_utils as u; u._torchvision_available = u._librosa_available = u._torchaudio_available = False; from transformers import XLMRobertaForSequenceClassification; print(torch.__version__, transformers.__version__, catboost.__version__)'],'setup')
-    print('Свободно после установки, ГиБ',round(shutil.disk_usage(root).free/2**30,1))''')
-add('''if not (root/'results/complete.json').exists():
+    print('Свободно после установки, ГиБ',round(shutil.disk_usage(root).free/2**30,1))""")
+add("""if not (root/'results/complete.json').exists():
     logged(['-u','launch.py',str(root)],'training')
 else:
-    print('Все этапы уже выполнены')''')
-add('''from IPython.display import FileLink, display
+    print('Все этапы уже выполнены')""")
+add("""from IPython.display import FileLink, display
 results = root/'results'
 metrics = json.loads((results/'metrics.json').read_text())
 print('Модель          Macro     Goods    Realty  Services Transport')
@@ -129,6 +144,18 @@ with zipfile.ZipFile(report) as z: assert z.testzip() is None
 print('Отчёт',report)
 print('Веса',list(results.glob('*.pt')))
 if report.is_relative_to(Path.cwd()): display(FileLink(str(report.relative_to(Path.cwd()))))
-lock.close()''')
-Path('notebooks/stage4_a100.ipynb').write_text(json.dumps(dict(cells=cells, nbformat=4, nbformat_minor=4,
-    metadata=dict(kernelspec=dict(name='python3',language='python',display_name='Python 3'))),ensure_ascii=False,indent=1))
+lock.close()""")
+Path("notebooks/stage4_a100.ipynb").write_text(
+    json.dumps(
+        dict(
+            cells=cells,
+            nbformat=4,
+            nbformat_minor=4,
+            metadata=dict(
+                kernelspec=dict(name="python3", language="python", display_name="Python 3")
+            ),
+        ),
+        ensure_ascii=False,
+        indent=1,
+    )
+)

@@ -22,13 +22,23 @@ def dialogue_document(dialogue):
 def fit_dialogue_presence(dialogues, config, seed):
     options = {"min_df": config["min_df"], "sublinear_tf": True}
     features = make_union(
-        TfidfVectorizer(analyzer="word", ngram_range=(1, 2), token_pattern=r"(?u)\b\w+\b", **options),
+        TfidfVectorizer(
+            analyzer="word", ngram_range=(1, 2), token_pattern=r"(?u)\b\w+\b", **options
+        ),
         TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), **options),
     )
-    model = make_pipeline(features, LogisticRegression(
-        C=config["c"], solver="liblinear", max_iter=500, random_state=seed,
-    ))
-    return model.fit([dialogue_document(dialogue) for dialogue in dialogues], price_labels(dialogues))
+    model = make_pipeline(
+        features,
+        LogisticRegression(
+            C=config["c"],
+            solver="liblinear",
+            max_iter=500,
+            random_state=seed,
+        ),
+    )
+    return model.fit(
+        [dialogue_document(dialogue) for dialogue in dialogues], price_labels(dialogues)
+    )
 
 
 def dialogue_probabilities(model, dialogues):
