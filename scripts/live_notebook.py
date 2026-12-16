@@ -102,7 +102,7 @@ setup=next(n.value for n in ast.walk(tree) if isinstance(n,ast.Constant) and
            isinstance(n.value,str) and n.value.startswith('# Изолированное окружение'))
 setup=setup.split("def phase(")[0]
 add("MODE='full'\n"+setup+"\nenv['HF_HUB_CACHE']=env['AVITO_DECODER_HUB_CACHE']")
-add("""runner.run(volume,root,weights,lock,python,env,logged)""")
+add(Path('scripts/live_encoder_cell.py').read_text())
 add("""from IPython.display import FileLink, display
 print((root/'comparison.csv').read_text())
 print(runner.read(root/'complete.json'))
