@@ -544,3 +544,21 @@ P3 и TF-IDF оценивают весь диалог. Логистическа�
 validation.zip сохраняется до test, live_report.zip и проверенный answer.csv появляются в конце.
 Отчёт не включает тяжёлые веса. Сохраняйте каталог запуска, особенно qa/best.pt.
 Повторный Run All с тем же RUN продолжит расчёт. Новый RUN пересчитает все оценки.
+
+## Compact · одно решение L2
+
+Загрузите `notebooks/compact_a100.ipynb` и `compact_inputs.zip` в persistent_volume, используйте Run All в ядре Stage 5.
+Нужны исходные Q1, R3 и L2 из stage5_v2 или stage5_weights.zip. Запуск сохраняет результаты в
+`persistent_volume/runs/pair/compact_v1`. При прерывании повторите Run All. Для пересборки выполните
+
+```bash
+python scripts/compact_pack.py stage5_report.zip live_report.zip data runs/pair/compact/compact_inputs.zip
+python scripts/compact_notebook.py runs/pair/compact/compact_inputs.zip
+```
+
+Q1 и extended извлекают фрагменты. R3 сортирует весь список уникальных текстов. L2 выбирает максимум
+среди восьми кандидатов и NONE. У пустого списка ответ NONE. Исходная модель сравнивается с дообучением
+последних четырёх слоёв и головы, а также с вариантом, включающим в логиты оценки Q1, R3 и два флага источника.
+Лучшие эпохи и вариант выбираются на cal. Для каждого варианта финальный запуск начинается заново с L2.
+В compact_weights.zip входят только обновлённые параметры обоих вариантов, для восстановления нужен исходный L2.
+В compact_report.zip есть оценки, метрики, параметры выбора и проверенный answer.csv. Автоотправки нет.
