@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 
-def bundle():
+def bundle(small_gpu=False):
     buf = io.BytesIO()
     modules = [
         "__init__",
@@ -46,7 +46,8 @@ def bundle():
         add("supervisor.py", Path("scripts/budget_runner.py").read_bytes())
         add(
             "launch.py",
-            """import transformers.utils.import_utils as u
+            ("import os\nos.environ['COMPACT_20GB']='1'\n" if small_gpu else "")
+            + """import transformers.utils.import_utils as u
 u._torchvision_available = u._torchaudio_available = u._librosa_available = False
 import runpy
 runpy.run_module('avito_price.compact',run_name='__main__')
@@ -72,7 +73,8 @@ def add(source, markdown=False):
 
 with zipfile.ZipFile(sys.argv[1]) as z:
     manifest_hash = hashlib.sha256(z.read("manifest.json")).hexdigest()
-code = bundle()
+small_gpu = "--20gb" in sys.argv[2:]
+code = bundle(small_gpu)
 revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 add(
     """# Compact · Regex + QA → R3 → L2
@@ -142,7 +144,17 @@ import os
 for name in ('compact_report.zip','compact_weights.zip','answer.csv'):
     display(FileLink(os.path.relpath(root/name)))
 """)
-Path("notebooks/compact_a100.ipynb").write_text(
+if small_gpu:
+    cells[0]["source"] = [
+        "# Compact · A100 20 ГБ\n",
+        "BF16, микробатч 4, эффективный батч 16. Инференс начинается с 8. "
+        "Пик памяти PyTorch записывается в vram.json.\n",
+        *cells[0]["source"][1:],
+    ]
+    cells[1]["source"][0] = "RUN = 'compact_20gb_v1'\n"
+    add("""print(json.loads((root/'vram.json').read_text()))""")
+output = "compact_a100_20gb.ipynb" if small_gpu else "compact_a100.ipynb"
+(Path("notebooks") / output).write_text(
     json.dumps(
         dict(
             cells=cells,

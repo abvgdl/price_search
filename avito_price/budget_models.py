@@ -269,7 +269,7 @@ def restore(folder, name, device="cuda"):
 
 
 @torch.inference_mode()
-def extract(folder, ds, spec, tok, net, device="cuda"):
+def extract(folder, ds, spec, tok, net, device="cuda", *, batch_size=16):
     records = [windows(replace(d, target=None), tok, spec)[0] for d in ds]
     tasks = [(r[0], len(r[0]), r) for group in records for r in group]
 
@@ -283,13 +283,13 @@ def extract(folder, ds, spec, tok, net, device="cuda"):
         ]
 
     info = read(folder / "models" / spec["name"] / "trained.json")
-    values = iter(batches(folder / (spec["name"] + ".db"), info["sha"], tasks, 16, infer))
+    values = iter(batches(folder / (spec["name"] + ".db"), info["sha"], tasks, batch_size, infer))
     return [decode(d, g, [next(values) for _ in g], spec) for d, g in zip(ds, records)]
 
 
-def score(ds, rows, groups, spec, tok, net, device="cuda"):
+def score(ds, rows, groups, spec, tok, net, device="cuda", *, batch_size=32):
     items = rows_for(ds, rows, groups, range(len(ds)), tok, spec, False)
-    probs = predict(net, tok, items, device, 32)
+    probs = predict(net, tok, items, device, batch_size)
     result = [[] for _ in ds]
     for item, p in zip(items, probs, strict=True):
         i = item["i"]

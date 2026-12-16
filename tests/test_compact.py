@@ -60,3 +60,30 @@ class CompactTest(unittest.TestCase):
                     c.train(root, None, ds, rows, 10, mode, "cpu", epochs=1)
                 preds = c.evaluate(root, None, "val", ds, rows, ("base", *c.MODES), "cpu")
                 self.assertEqual(len(preds["features"]), 10)
+
+
+class MicrobatchTest(unittest.TestCase):
+    def test_partial_batch_and_oom_retry(self):
+        import torch
+
+        net = torch.nn.Linear(3, 2)
+        opt = torch.optim.SGD(net.parameters(), lr=0.01)
+        data = torch.randn(16, 3)
+        rows = [dict(y=i % 2, index=i) for i in range(len(data))]
+
+        def calculate(model, tok, batch, device, mode):
+            return model(data[[x["index"] for x in batch]])
+
+        def fail_second(model, tok, batch, device, mode):
+            if batch[0]["index"] == 4 and len(batch) == 4:
+                raise torch.cuda.OutOfMemoryError("simulated")
+            return calculate(model, tok, batch, device, mode)
+
+        for n in (11, 16):
+            with patch.object(c, "logits", calculate):
+                c.accumulate(net, None, rows[:n], "cpu", "plain", 16, opt)
+                expected = [p.grad.clone() for p in net.parameters()]
+            with patch.object(c, "logits", fail_second):
+                self.assertEqual(c.accumulate(net, None, rows[:n], "cpu", "plain", 4, opt), 2)
+                for p, g in zip(net.parameters(), expected):
+                    torch.testing.assert_close(p.grad, g)

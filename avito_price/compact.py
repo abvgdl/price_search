@@ -1,5 +1,6 @@
 """One listwise decision over NONE and up to eight buyer spans."""
 
+import os
 import random
 import sys
 import time
@@ -22,6 +23,11 @@ from .stage5_train import release
 
 MODES = ("plain", "features")
 EPOCHS = 4
+SMALL_GPU = os.getenv("COMPACT_20GB") == "1"
+TRAIN_BATCH = 16
+MICRO = 4 if SMALL_GPU else TRAIN_BATCH
+INFER = 8 if SMALL_GPU else 16
+RANK_BATCH = 8 if SMALL_GPU else 32
 
 
 def union(ds, spans):
@@ -81,13 +87,15 @@ def pool(root, weights, label, ds):
             info = root / "models/Q1"
             info.mkdir(parents=True, exist_ok=True)
             save(info / "trained.json", read(weights / "models/Q1/trained.json"))
-            save(qa, extract(root, ds, spec, tok, net))
+            save(qa, extract(root, ds, spec, tok, net, batch_size=INFER))
             del net, tok
             release()
         rows = union(ds, read(qa))
         spec, tok, net = restore(weights, "R3")
         opts, groups = inputs(ds, rows)
-        scores = score(ds, opts, groups, dict(spec, k=max(map(len, rows))), tok, net)
+        scores = score(
+            ds, opts, groups, dict(spec, k=max(map(len, rows))), tok, net, batch_size=RANK_BATCH
+        )
         for g, values in zip(rows, scores, strict=True):
             for c, p in zip(g, values, strict=True):
                 c["r3"] = p
@@ -128,9 +136,19 @@ def logits(net, tok, batch, device, mode):
 def predict(net, tok, items, rows, device, mode):
     net.eval()
     result = [[1.0] for _ in rows]
-    for j in range(0, len(items), 16):
-        batch = items[j : j + 16]
-        probs = logits(net, tok, batch, device, mode).softmax(-1).cpu().tolist()
+    j, size = 0, INFER
+    while j < len(items):
+        batch = items[j : j + size]
+        try:
+            probs = logits(net, tok, batch, device, mode).softmax(-1).cpu().tolist()
+        except torch.cuda.OutOfMemoryError:
+            if size == 1:
+                raise
+            size //= 2
+            print("L2 inference batch", size, flush=True)
+            release()
+            continue
+        j += len(batch)
         for x, p in zip(batch, probs):
             i = x["i"]
             result[i] = p[: 1 + min(len(rows[i]), 8)]
@@ -160,6 +178,32 @@ def configure(net, mode, device):
     return {k: p for k, p in net.named_parameters() if p.requires_grad}
 
 
+def backward_batch(net, tok, batch, device, mode, size):
+    """Accumulate the mean loss over the actual logical batch, including a short tail."""
+    for offset in range(0, len(batch), size):
+        part = batch[offset : offset + size]
+        scores = logits(net, tok, part, device, mode)
+        labels = torch.tensor([x["y"] for x in part], device=device)
+        loss = torch.nn.functional.cross_entropy(scores, labels, reduction="sum")
+        (loss / len(batch)).backward()
+
+
+def accumulate(net, tok, batch, device, mode, size, opt):
+    while True:
+        opt.zero_grad(set_to_none=True)
+        try:
+            backward_batch(net, tok, batch, device, mode, size)
+            return size
+        except torch.cuda.OutOfMemoryError:
+            if size == 1:
+                raise
+            size //= 2
+        # The exception must be out of scope before freeing the failed graph.
+        opt.zero_grad(set_to_none=True)
+        release()
+        print("Retrying whole L2 batch, microbatch", size, flush=True)
+
+
 def train(root, weights, ds, rows, n, mode, device="cuda", epochs=None):
     final = epochs is not None
     store = Store(root, mode + ("_refit" if final else ""))
@@ -178,6 +222,7 @@ def train(root, weights, ds, rows, n, mode, device="cuda", epochs=None):
             dict(params=[v for k, v in params.items() if k.startswith("aux.")], lr=0.01),
         ]
     )
+    micro = MICRO
     history = []
     resume = store.root / "resume.pt"
     if resume.exists():
@@ -185,23 +230,19 @@ def train(root, weights, ds, rows, n, mode, device="cuda", epochs=None):
         net.load_state_dict(state["delta"], strict=False)
         opt.load_state_dict(state["opt"])
         history = state["history"]
+        micro = state.get("micro", micro)
         torch.set_rng_state(state["rng"])
         if device == "cuda":
             torch.cuda.set_rng_state(state["gpu"])
         del state
     for epoch in range(len(history), epochs or EPOCHS):
         start = time.monotonic()
-        order = list(range(0, len(fit), 16))
+        order = list(range(0, len(fit), TRAIN_BATCH))
         random.Random(42 + epoch).shuffle(order)
         net.train()
         for j in tqdm(order, desc=f"{mode} {epoch + 1}"):
-            batch = fit[j : j + 16]
-            opt.zero_grad(set_to_none=True)
-            s = logits(net, tok, batch, device, mode)
-            loss = torch.nn.functional.cross_entropy(
-                s, torch.tensor([x["y"] for x in batch], device=device)
-            )
-            loss.backward()
+            batch = fit[j : j + TRAIN_BATCH]
+            micro = accumulate(net, tok, batch, device, mode, micro, opt)
             torch.nn.utils.clip_grad_norm_(list(params.values()), 1.0, error_if_nonfinite=True)
             opt.step()
         m = {}
@@ -220,6 +261,7 @@ def train(root, weights, ds, rows, n, mode, device="cuda", epochs=None):
                     opt=opt.state_dict(),
                     history=history,
                     rng=torch.get_rng_state(),
+                    micro=micro,
                     gpu=torch.cuda.get_rng_state() if device == "cuda" else None,
                 ),
                 p,
@@ -336,4 +378,29 @@ def run(root, weights):
 
 
 if __name__ == "__main__":
-    run(*map(Path, sys.argv[1:]))
+    root, weights = map(Path, sys.argv[1:])
+    if SMALL_GPU:
+        free, total = torch.cuda.mem_get_info()
+        cap = min(17 * 2**30, total * 0.90)
+        torch.cuda.set_per_process_memory_fraction(cap / total)
+        torch.cuda.reset_peak_memory_stats()
+        stats = dict(
+            device=torch.cuda.get_device_name(),
+            free_gib=free / 2**30,
+            total_gib=total / 2**30,
+            allocator_limit_gib=cap / 2**30,
+            microbatch=MICRO,
+            effective_batch=TRAIN_BATCH,
+            inference=INFER,
+        )
+        print(stats, flush=True)
+    try:
+        run(root, weights)
+    finally:
+        if SMALL_GPU:
+            stats.update(
+                peak_allocated_gib=torch.cuda.max_memory_allocated() / 2**30,
+                peak_reserved_gib=torch.cuda.max_memory_reserved() / 2**30,
+            )
+            save(root / "vram.json", stats)
+            print(stats, flush=True)
