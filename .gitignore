@@ -1,15 +1,27 @@
+# Private data and local run artifacts
 /data/
 /runs/
+/outputs/
+/submission/
+/library-read-*/
 /answer.csv
 /*.bundle
+/*.zip
+*.log
+*.pt
+*.safetensors
+*.joblib
+*.cbm
+*.sqlite
+*.db
+/catboost_info/
+
+# Local environments and caches
 /.venv/
+.env
 __pycache__/
 *.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
 .DS_Store
-/pair.log
-/pair_inputs.zip
-/encoder_checkpoint.zip
-/B_stepik_final.zip
-/stage5_inputs.zip
-/stage5_weights.zip
-/stage5_report.zip
