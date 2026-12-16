@@ -39,7 +39,7 @@ def find_weights(volume,root,override):
             if not all(f'models/{k}/trained.json' in z.namelist() and
                        matches(json.loads(z.read(f'models/{k}/trained.json')),k) for k in expected):
                 continue
-            print('Извлекаю четыре модели из',p,flush=True)
+            print('Извлекаю',list(expected),'из',p,flush=True)
             for name in z.namelist():
                 parts = name.split('/')
                 if len(parts) not in (3,4) or parts[0]!='models' or parts[1] not in expected:
@@ -55,7 +55,7 @@ def find_weights(volume,root,override):
                 tmp.replace(dest)
             if valid(restored):
                 return restored
-    raise FileNotFoundError('Нужны исходные R3, V2, P3, L2 из stage5_v2. Проверьте WEIGHTS и SHA в inputs/models.json.')
+    raise FileNotFoundError(f'Нужны исходные {list(expected)} из stage5_v2. Проверьте WEIGHTS и SHA в inputs/models.json.')
 
 
 def run(volume,root,lock,override,archive,manifest,revision):
