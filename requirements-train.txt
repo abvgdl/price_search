@@ -1,0 +1,7 @@
+-r requirements-encoder.txt
+catboost==1.2.8
+scipy==1.13.1
+tqdm>=4.66,<5
+threadpoolctl>=3.1,<4
+huggingface-hub==0.34.4
+tokenizers==0.21.4

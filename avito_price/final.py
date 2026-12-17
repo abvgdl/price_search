@@ -48,6 +48,14 @@ def design(archive, data, split):
     ds = load_dialogues(path, split == "val")
     prefix = f"{split}/full/"
     pool = json.loads(archive.read(prefix + "pool.json"))
+    with TemporaryDirectory() as tmp:
+        for name in ("qwen_zero", "tlite_zero"):
+            scores = json.loads(archive.read(prefix + name + ".json"))
+            save(Path(tmp) / (name + ".json"), scores)
+        return matrix(ds, pool, Path(tmp))
+
+
+def matrix(ds, pool, folder):
     for d, row in zip(ds, pool, strict=True):
         validate_menu(d, row)
         row["v"] = d.vertical
@@ -63,16 +71,28 @@ def design(archive, data, split):
         presence=True,
         e5=False,
     )
-    with TemporaryDirectory() as tmp:
-        for name in ("qwen_zero", "tlite_zero"):
-            scores = json.loads(archive.read(prefix + name + ".json"))
-            for r, s in zip(pool, scores, strict=True):
-                if r["id"] != s["id"] or r["opts"] != s["options"]:
-                    raise ValueError(f"Misaligned decoder outputs: {name}")
-            save(Path(tmp) / (name + ".json"), scores)
-        probs, raw = sources(Path(tmp), pool, config)
+    for name in ("qwen_zero", "tlite_zero"):
+        scores = json.loads((folder / (name + ".json")).read_text())
+        for r, row in zip(pool, scores, strict=True):
+            if r["id"] != row["id"] or r["opts"] != row["options"]:
+                raise ValueError(f"Misaligned decoder outputs: {name}")
+    probs, raw = sources(folder, pool, config)
     mask = np.arange(9)[None, :] < np.array([len(r["opts"]) for r in pool])[:, None]
     return ds, pool, mask, features(pool, probs, raw, BASE, mask)
+
+
+def fit_chooser(ds, pool, mask, x, folds):
+    splits = list(splits_for(pool, folds))
+    y = np.zeros_like(mask)
+    for i, (d, r) in enumerate(zip(ds, pool)):
+        if d.target in r["opts"]:
+            y[i, r["opts"].index(d.target)] = True
+    oof = decode(pool, crossfit(x, mask, y, splits))
+    metrics = exact_macro_f1(ds, oof)
+    fit = ~np.isin(np.where(mask)[0], folds["excluded"])
+    model = make_pipeline(StandardScaler(), LogisticRegression(C=0.5, max_iter=800))
+    model.fit(x[fit], y[mask][fit].astype(int))
+    return model, metrics, oof
 
 
 def decode(pool, scores):
@@ -85,16 +105,7 @@ def run(report, data, output):
     with ZipFile(report) as archive, threadpool_limits(limits=1):
         ds, pool, mask, x = design(archive, data, "val")
         folds = json.loads(archive.read("val/full/folds.json"))
-        splits = list(splits_for(pool, folds))
-        y = np.zeros_like(mask)
-        for i, (d, r) in enumerate(zip(ds, pool)):
-            if d.target in r["opts"]:
-                y[i, r["opts"].index(d.target)] = True
-        oof = decode(pool, crossfit(x, mask, y, splits))
-        metrics = exact_macro_f1(ds, oof)
-        fit = ~np.isin(np.where(mask)[0], folds["excluded"])
-        model = make_pipeline(StandardScaler(), LogisticRegression(C=0.5, max_iter=800))
-        model.fit(x[fit], y[mask][fit].astype(int))
+        model, metrics, _ = fit_chooser(ds, pool, mask, x, folds)
         test, options, valid, inputs = design(archive, data, "test")
         predictions = decode(options, stack_predict(model, inputs, valid))
 
