@@ -50,7 +50,7 @@ def design(scores, ps, mask, vertical, d, t):
     return top, np.column_stack(cols)
 
 
-def run(data, report, out, algo):
+def load_inputs(data, report):
     ds = load_dialogues(data / "val.csv", True)
     pool = read(data / "pool.json")
     folds = read(data / "folds.json")
@@ -79,6 +79,11 @@ def run(data, report, out, algo):
     for i, (r, a) in enumerate(zip(pool, ds)):
         if a.target in r["opts"]:
             y[i, r["opts"].index(a.target)] = True
+    return ds, pool, folds, parts, ref, mask, t, v, y, d
+
+
+def run(data, report, out, algo):
+    ds, pool, folds, parts, ref, mask, t, v, y, d = load_inputs(data, report)
     out.mkdir(exist_ok=True, parents=True)
     preds = {}
 
