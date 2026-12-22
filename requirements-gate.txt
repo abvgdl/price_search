@@ -1,0 +1,4 @@
+-r requirements-final.txt
+catboost==1.2.8
+pandas==2.3.3
+lightgbm==4.6.0
