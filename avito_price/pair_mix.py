@@ -27,7 +27,9 @@ def sources(folder, pool, cfg):
             pred = read(folder / (name + ".json"))
             ps[name] = np.zeros((n, 9))
             raw[name] = np.zeros((n, 9))
-            for i, (r, o) in enumerate(zip(pool, pred, strict=True)):
+            if len(pool) != len(pred):
+                raise ValueError("Decoder score count differs from pool size")
+            for i, (r, o) in enumerate(zip(pool, pred)):
                 assert r["id"] == o["id"] and r["opts"] == o["options"]
                 ps[name][i, : len(o["p"])] = o["p"]
                 raw[name][i, : len(o["p"])] = o["logits"][0]
